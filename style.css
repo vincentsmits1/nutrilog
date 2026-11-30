@@ -48,12 +48,17 @@ label.f { display: block; margin-bottom: 10px; } label.f > span { display: block
 /* dagboek */
 .datenav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .datebtn { border: 0; background: none; font-weight: 700; font-size: 17px; cursor: pointer; padding: 6px 12px; border-radius: 10px; }
-.summary { display: grid; grid-template-columns: 112px 1fr; gap: 10px 16px; align-items: center; }
-.ring { width: 112px; height: 112px; } .ring text { fill: var(--text); }
-.prot b { font-size: 22px; } .prot .bar { height: 10px; border-radius: 5px; }
-.prot .lbl { display: flex; justify-content: space-between; align-items: baseline; }
-.macros { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-.macro small { display: flex; justify-content: space-between; font-size: 12px; }
+.summary { padding: 16px 12px; }
+.ring text, .ring-sm text { fill: var(--text); }
+.kring { display: flex; flex-direction: column; align-items: center; }
+.kring .ring { width: 170px; height: 170px; }
+.keq { display: flex; gap: 40px; margin-top: 4px; text-align: center; }
+.keq b { display: block; font-size: 16px; } .keq small { font-size: 11px; }
+.mrings { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.mring { display: flex; flex-direction: column; align-items: center; text-align: center; min-width: 0; }
+.ring-sm { width: 86px; height: 86px; max-width: 100%; }
+.mring b { font-size: 13px; margin-top: 4px; white-space: nowrap; }
+.mring small { font-size: 11px; white-space: nowrap; }
 .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: 4px; }
 .bar > div { height: 100%; border-radius: inherit; transition: width .3s; }
 .neg { color: var(--danger); }

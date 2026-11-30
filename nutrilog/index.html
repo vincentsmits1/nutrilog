@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>NutriLog is verhuisd</title>
+  <meta http-equiv="refresh" content="0; url=../">
+  <script>
+    // oude adres (/nutrilog/NutriLog/) → nieuwe adres (/nutrilog/). Je gegevens blijven behouden.
+    navigator.serviceWorker?.getRegistrations?.().then(rs => rs.forEach(r => { if (r.scope.endsWith('/NutriLog/')) r.unregister(); }));
+    location.replace('../');
+  </script>
+</head>
+<body style="font-family:system-ui;padding:24px">
+  NutriLog is verhuisd naar <a href="../">het nieuwe adres</a>.
+</body>
+</html>

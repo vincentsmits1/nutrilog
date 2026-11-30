@@ -2,7 +2,7 @@
 /* NutriLog – calorie- & eiwittracker voor je telefoon.
    Alles wordt lokaal op het toestel bewaard (localStorage). Onbekende barcodes worden opgezocht in Open Food Facts. */
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 
 // ---------- helpers ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -32,13 +32,22 @@ const OFF_FIELDS = 'code,product_name,product_name_nl,brands,nutriments,serving_
 
 // ---------- opslag ----------
 const KEY = 'nutrilog.v1';
-const DEFAULTS = { settings: { weight: 75, protPerKg: 1.8, kcal: 2600, fatPct: 25, waterGoal: 2500, glass: 250 },
+const DEFAULTS = { settings: { kcal: 2600, p: 150, c: 300, f: 80, weight: 75, waterGoal: 2500, glass: 250 },
   diary: {}, water: {}, foods: {} };
+// oude instellingen (eiwit per kg / vet-%) omzetten naar vaste grammen
+function migrateSettings(s = {}) {
+  if (s.p == null && s.protPerKg != null) {
+    s.p = Math.round(s.weight * s.protPerKg);
+    s.f = Math.round(s.kcal * s.fatPct / 100 / 9);
+    s.c = Math.max(0, Math.round((s.kcal - s.p * 4 - s.f * 9) / 4));
+  }
+  delete s.protPerKg; delete s.fatPct;
+  return s;
+}
+const fromData = j => ({ ...structuredClone(DEFAULTS), ...j, settings: { ...DEFAULTS.settings, ...migrateSettings(j.settings || {}) } });
 function load() {
-  try {
-    const j = JSON.parse(localStorage.getItem(KEY) || '{}');
-    return { ...structuredClone(DEFAULTS), ...j, settings: { ...DEFAULTS.settings, ...(j.settings || {}) } };
-  } catch { return structuredClone(DEFAULTS); }
+  try { return fromData(JSON.parse(localStorage.getItem(KEY) || '{}')); }
+  catch { return structuredClone(DEFAULTS); }
 }
 let S = load();
 function save() {
@@ -49,10 +58,7 @@ navigator.storage?.persist?.();
 
 function goals() {
   const s = S.settings;
-  const p = Math.round(s.weight * s.protPerKg);
-  const f = Math.round(s.kcal * s.fatPct / 100 / 9);
-  const c = Math.max(0, Math.round((s.kcal - p * 4 - f * 9) / 4));
-  return { kcal: s.kcal, p, c, f };
+  return { kcal: s.kcal, p: s.p, c: s.c, f: s.f };
 }
 
 // ---------- ui-basis ----------
@@ -164,14 +170,23 @@ function copyYesterday(meal) {
 }
 
 // ---------- dagboek ----------
-function ring(pct, left) {
-  const r = 48, c = 2 * Math.PI * r, over = left < 0;
-  return `<svg class="ring" viewBox="0 0 112 112">
-    <circle cx="56" cy="56" r="${r}" fill="none" stroke="var(--line)" stroke-width="10"/>
-    <circle cx="56" cy="56" r="${r}" fill="none" stroke="${over ? 'var(--danger)' : 'var(--accent)'}" stroke-width="10" stroke-linecap="round"
-      stroke-dasharray="${c * Math.min(1, Math.max(0, pct))} ${c}" transform="rotate(-90 56 56)"/>
-    <text x="56" y="55" text-anchor="middle" font-size="23" font-weight="700">${r0(Math.abs(left))}</text>
-    <text x="56" y="72" text-anchor="middle" font-size="11" style="fill:var(--muted)">${over ? 'kcal te veel' : 'kcal over'}</text></svg>`;
+// cirkel: value/goal, met grote tekst en kleine subtekst in het midden
+function ring({ value, goal, color, big, small, cls = 'ring', stroke = 10 }) {
+  const r = 50 - stroke / 2 - 1, c = 2 * Math.PI * r;
+  const pct = goal ? Math.min(1, Math.max(0, value / goal)) : 0;
+  return `<svg class="${cls}" viewBox="0 0 100 100">
+    <circle cx="50" cy="50" r="${r}" fill="none" stroke="var(--line)" stroke-width="${stroke}"/>
+    <circle cx="50" cy="50" r="${r}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round"
+      stroke-dasharray="${c * pct} ${c}" transform="rotate(-90 50 50)" style="transition:stroke-dasharray .4s"/>
+    <text x="50" y="52" text-anchor="middle" font-size="${cls === 'ring' ? 21 : 22}" font-weight="700">${big}</text>
+    <text x="50" y="${cls === 'ring' ? 66 : 68}" text-anchor="middle" font-size="${cls === 'ring' ? 9 : 11}" style="fill:var(--muted)">${small}</text></svg>`;
+}
+function macroRing(label, v, goal, color) {
+  const left = goal - v;
+  return `<div class="mring">
+    ${ring({ value: v, goal, color, big: r0(v), small: `/ ${r0(goal)} g`, cls: 'ring-sm', stroke: 9 })}
+    <b style="color:${color}">${label}</b>
+    <small>${left >= 0 ? `nog ${r0(left)} g` : `<span class="neg">${r0(-left)} g te veel</span>`}</small></div>`;
 }
 const bar = (v, goal, color) => `<div class="bar"><div style="width:${Math.min(100, goal ? v / goal * 100 : 0)}%;background:${color}"></div></div>`;
 function dayLabel(d) {
@@ -199,17 +214,14 @@ function renderDiary() {
       <button class="icon" data-act="next" aria-label="Volgende dag">›</button>
     </div>
     <section class="card summary">
-      ${ring(g.kcal ? t.kcal / g.kcal : 0, left)}
-      <div class="prot">
-        <div class="lbl"><span>Eiwit</span><small>${r0(Math.max(0, g.p - t.p))} g te gaan</small></div>
-        <div><b style="color:var(--p)">${r0(t.p)}</b> <small>/ ${g.p} g</small></div>
-        ${bar(t.p, g.p, 'var(--p)')}
-        <small style="display:block;margin-top:8px">${r0(t.kcal)} van ${r0(g.kcal)} kcal</small>
+      <div class="kring">
+        ${ring({ value: t.kcal, goal: g.kcal, color: left < 0 ? 'var(--danger)' : 'var(--accent)', big: r0(Math.abs(left)), small: left < 0 ? 'kcal te veel' : 'kcal over' })}
+        <div class="keq"><div><b>${r0(t.kcal)}</b><small>gegeten</small></div><div><b>${r0(g.kcal)}</b><small>doel</small></div></div>
       </div>
-      <div class="macros">
-        <div class="macro"><small><span>Koolh.</span><span>${r0(t.c)}/${g.c} g</span></small>${bar(t.c, g.c, 'var(--c)')}</div>
-        <div class="macro"><small><span>Vet</span><span>${r0(t.f)}/${g.f} g</span></small>${bar(t.f, g.f, 'var(--f)')}</div>
-        <div class="macro"><small><span>Vezels</span><span>${r0(t.fib)} g</span></small>${bar(t.fib, 30, 'var(--muted)')}</div>
+      <div class="mrings">
+        ${macroRing('Eiwit', t.p, g.p, 'var(--p)')}
+        ${macroRing('Koolhydraten', t.c, g.c, 'var(--c)')}
+        ${macroRing('Vet', t.f, g.f, 'var(--f)')}
       </div>
     </section>
     <div class="bigbtns">
@@ -762,13 +774,13 @@ function renderSettings() {
   const days = Object.keys(S.diary).length;
   view.innerHTML = `
     <section class="card"><h3 style="margin-bottom:10px">Doelen</h3>
-      <div class="grid2">
-        <label class="f"><span>Gewicht (kg)</span><input id="sW" inputmode="decimal" value="${s.weight}"></label>
-        <label class="f"><span>Eiwit (g per kg)</span><input id="sPk" inputmode="decimal" value="${s.protPerKg}"></label>
-        <label class="f"><span>Calorieën (kcal)</span><input id="sK" inputmode="numeric" value="${s.kcal}"></label>
-        <label class="f"><span>Vet (% van kcal)</span><input id="sFp" inputmode="numeric" value="${s.fatPct}"></label>
+      <label class="f"><span>Calorieën (kcal per dag)</span><input id="sK" inputmode="numeric" value="${s.kcal}"></label>
+      <div class="grid3">
+        <label class="f"><span style="color:var(--p)">Eiwit (g)</span><input id="sP" inputmode="numeric" value="${s.p}"></label>
+        <label class="f"><span style="color:var(--c)">Koolh. (g)</span><input id="sC" inputmode="numeric" value="${s.c}"></label>
+        <label class="f"><span style="color:var(--f)">Vet (g)</span><input id="sF" inputmode="numeric" value="${s.f}"></label>
       </div>
-      <p class="muted" id="gHint" style="margin:0 0 10px"></p>
+      <p class="muted" id="gHint" style="margin:0 0 10px;font-size:13px"></p>
       <div class="grid2">
         <label class="f"><span>Waterdoel (ml)</span><input id="sWg" inputmode="numeric" value="${s.waterGoal}"></label>
         <label class="f"><span>Glas (ml)</span><input id="sGl" inputmode="numeric" value="${s.glass}"></label>
@@ -779,11 +791,14 @@ function renderSettings() {
         <label class="f"><span>Geslacht</span><select id="cSex"><option value="m">Man</option><option value="v">Vrouw</option></select></label>
         <label class="f"><span>Leeftijd</span><input id="cAge" inputmode="numeric"></label>
         <label class="f"><span>Lengte (cm)</span><input id="cH" inputmode="numeric"></label>
+        <label class="f"><span>Gewicht (kg)</span><input id="cW" inputmode="decimal" value="${s.weight}"></label>
+      </div>
+      <div class="grid2">
         <label class="f"><span>Activiteit</span><select id="cAct"><option value="1.375">Licht (1-2× trainen)</option>
           <option value="1.55" selected>Gemiddeld (3-4× trainen)</option><option value="1.725">Zeer actief (5-6×)</option></select></label>
+        <label class="f"><span>Doel</span><select id="cGoal"><option value="250" selected>Lean bulk (+250)</option><option value="450">Bulk (+450)</option>
+          <option value="0">Op gewicht</option><option value="-400">Cut (−400)</option></select></label>
       </div>
-      <label class="f"><span>Doel</span><select id="cGoal"><option value="250" selected>Lean bulk (+250 kcal)</option><option value="450">Bulk (+450 kcal)</option>
-        <option value="0">Recomp / op gewicht</option><option value="-400">Cut (−400 kcal)</option></select></label>
       <button class="ghost addbig" id="calc">Bereken calorieën</button></section>
     <section class="card"><h3 style="margin-bottom:6px">Back-up</h3>
       <p class="muted" style="margin:0 0 10px">Je gegevens staan alleen op deze telefoon (${days} dag(en), ${Object.keys(S.foods).length} producten). Maak af en toe een back-up.</p>
@@ -791,18 +806,20 @@ function renderSettings() {
       <label class="btn">⬆ Terugzetten<input type="file" id="imp" accept=".json,application/json" hidden></label></div></section>
     <p class="muted" style="text-align:center;font-size:12px">NutriLog ${VERSION} · productdata: Open Food Facts (ODbL)</p>`;
   const hint = () => {
-    const w = num($('#sW').value) || 0, pk = num($('#sPk').value) || 0, k = num($('#sK').value) || 0, fp = num($('#sFp').value) || 0;
-    const p = Math.round(w * pk), f = Math.round(k * fp / 100 / 9), c = Math.max(0, Math.round((k - p * 4 - f * 9) / 4));
-    $('#gHint').innerHTML = `= <b style="color:var(--p)">${p} g eiwit</b> · ${c} g koolh. · ${f} g vet per dag`;
+    const k = num($('#sK').value) || 0, p = num($('#sP').value) || 0, c = num($('#sC').value) || 0, f = num($('#sF').value) || 0;
+    const mk = Math.round(p * 4 + c * 4 + f * 9), diff = mk - k;
+    $('#gHint').innerHTML = `Je macro's samen = <b>${mk} kcal</b>` + (Math.abs(diff) > Math.max(50, k * 0.03)
+      ? ` <span class="neg">(${diff > 0 ? '+' : ''}${diff} t.o.v. je calorieëndoel)</span>` : ' ✓');
   };
-  ['sW', 'sPk', 'sK', 'sFp'].forEach(id => $('#' + id).oninput = hint); hint();
+  ['sK', 'sP', 'sC', 'sF'].forEach(id => $('#' + id).oninput = hint); hint();
   $('#sSave').onclick = () => {
-    S.settings = { ...s, weight: num($('#sW').value) || s.weight, protPerKg: num($('#sPk').value) || s.protPerKg, kcal: num($('#sK').value) || s.kcal,
-      fatPct: num($('#sFp').value) ?? s.fatPct, waterGoal: num($('#sWg').value) || s.waterGoal, glass: num($('#sGl').value) || s.glass };
+    S.settings = { ...s, kcal: num($('#sK').value) || s.kcal, p: num($('#sP').value) ?? s.p, c: num($('#sC').value) ?? s.c, f: num($('#sF').value) ?? s.f,
+      waterGoal: num($('#sWg').value) || s.waterGoal, glass: num($('#sGl').value) || s.glass };
     save(); toast('Opgeslagen');
   };
   $('#calc').onclick = () => {
-    const w = num($('#sW').value), h = num($('#cH').value), a = num($('#cAge').value);
+    const w = num($('#cW').value), h = num($('#cH').value), a = num($('#cAge').value);
+    if (w) { S.settings.weight = w; save(); }
     if (!w || !h || !a) return toast('Vul gewicht, lengte en leeftijd in');
     const bmr = 10 * w + 6.25 * h - 5 * a + ($('#cSex').value === 'm' ? 5 : -161); // Mifflin-St Jeor
     $('#sK').value = Math.round((bmr * num($('#cAct').value) + num($('#cGoal').value)) / 10) * 10; hint();
@@ -820,7 +837,7 @@ function renderSettings() {
       const j = JSON.parse(await file.text());
       if (!j.diary || !j.foods) throw 0;
       if (!confirm('Alle huidige gegevens vervangen door deze back-up?')) return;
-      S = { ...structuredClone(DEFAULTS), ...j, settings: { ...DEFAULTS.settings, ...(j.settings || {}) } };
+      S = fromData(j);
       save(); render(); toast('Back-up teruggezet');
     } catch { toast('Ongeldig back-upbestand'); }
     e.target.value = '';
