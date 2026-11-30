@@ -112,6 +112,35 @@ label.f { display: block; margin-bottom: 10px; } label.f > span { display: block
 .meal h3 small { font-weight: 400; }
 .mealbtns { display: flex; gap: 4px 14px; margin-top: 6px; flex-wrap: wrap; }
 
+/* overzicht: week | milieu */
+.ovseg { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; margin-bottom: 12px; }
+.co2line { display: flex; align-items: center; gap: 6px; width: 100%; margin: -4px 0 12px; padding: 10px 14px; border-radius: 14px;
+  border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; text-align: left; font-size: 14px; }
+.co2line .ok { color: var(--accent); } .co2line .neg { color: var(--c); }
+.co2line .chev { margin-left: auto; color: var(--muted); font-size: 18px; }
+.co2big { font-size: 15px; color: var(--muted); margin: 10px 0 8px; }
+.co2big b { font-size: 40px; color: var(--text); letter-spacing: -1px; margin-right: 4px; }
+.co2big.sm b { font-size: 28px; }
+.co2pct { margin: 8px 0 0; font-weight: 700; }
+.co2pct.ok { color: var(--accent); } .co2pct.neg { color: var(--c); }
+.meter { position: relative; height: 14px; background: var(--line); border-radius: 7px; margin: 22px 0 4px; }
+.meter.big { height: 20px; border-radius: 10px; }
+.mfill { height: 100%; border-radius: inherit; background: var(--accent); transition: width .4s; }
+.mfill.over { background: var(--c); }
+.mmark { position: absolute; top: -6px; bottom: -6px; width: 2px; background: var(--text); }
+.mmark span { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); font-size: 11px; color: var(--muted); white-space: nowrap; margin-bottom: 2px; }
+.grp { margin-bottom: 12px; }
+.grp-l { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; margin-bottom: 4px; }
+.grp-l small { white-space: nowrap; }
+.gbar { height: 7px; background: var(--line); border-radius: 4px; margin-top: 3px; overflow: hidden; }
+.gbar div { height: 100%; border-radius: inherit; }
+.gbar .you, .legend .you { background: var(--accent); }
+.gbar .avg, .legend .avg { background: var(--muted); opacity: .55; }
+.legend { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; margin: 4px 0 0; }
+.legend span { display: inline-block; width: 12px; height: 8px; border-radius: 3px; }
+.legend .avg { margin-left: 10px; }
+.card.src small { font-size: 11px; line-height: 1.5; display: block; }
+
 /* producten-tab: kaartkop met titel + knop, inklapbaar */
 .cardhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; user-select: none; }
 .cardhead h3 { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }

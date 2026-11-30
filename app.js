@@ -2,7 +2,7 @@
 /* NutriLog – calorie- & eiwittracker voor je telefoon.
    Alles wordt lokaal op het toestel bewaard (localStorage). Onbekende barcodes worden opgezocht in Open Food Facts. */
 
-const VERSION = '1.5.2';
+const VERSION = '1.6.0';
 const NEVO_SRC = 'NEVO-online versie 2025/9.0, RIVM, Bilthoven';
 
 // ---------- helpers ----------
@@ -100,7 +100,7 @@ function setTab(t) {
   render(); scrollTo(0, 0);
 }
 function render() {
-  ({ diary: renderDiary, week: renderWeek, foods: renderFoods, settings: renderSettings })[tab]();
+  ({ diary: renderDiary, week: renderOverview, foods: renderFoods, settings: renderSettings })[tab]();
   if (typeof afterRender === 'function') afterRender(); // streak + feestjes (zie onderaan)
 }
 
@@ -229,6 +229,7 @@ function renderDiary() {
         ${macroRing('Vet', t.f, g.f, 'var(--f)')}
       </div>
     </section>
+    ${co2Line()}
     <div class="bigbtns">
       <button class="primary" data-act="scan">📷 Scannen</button>
       <button class="ghost" data-act="search">🔍 Zoeken</button>
@@ -257,7 +258,7 @@ function renderDiary() {
 }
 
 view.addEventListener('click', e => {
-  const el = e.target.closest('[data-act],[data-add],[data-copy],[data-entry],[data-water],[data-food],[data-newfood],[data-wk],[data-medit],[data-savemeal],[data-newmeal],[data-mealedit],[data-fold]');
+  const el = e.target.closest('[data-act],[data-add],[data-copy],[data-entry],[data-water],[data-food],[data-newfood],[data-wk],[data-medit],[data-savemeal],[data-newmeal],[data-mealedit],[data-fold],[data-ov],[data-co2]');
   if (!el) return;
   const d = el.dataset;
   if (d.act === 'prev') { day = addDays(day, -1); render(); }
@@ -276,6 +277,8 @@ view.addEventListener('click', e => {
     const entry = (S.diary[day] || []).find(x => x.id === d.medit);
     if (entry) { sheetState = { meal: entry.meal, tab: 'quick' }; openMealAdd(entryAsMeal(entry), entry); }
   }
+  else if (d.ov) { S.ovTab = d.ov; save(); render(); }
+  else if (d.co2 !== undefined) { S.ovTab = 'milieu'; save(); setTab('week'); }
   else if (d.savemeal) saveMealFromDiary(d.savemeal);
   else if (d.fold) { if (foodFilter.trim()) return; S.fold = { ...(S.fold || {}), [d.fold]: !(S.fold || {})[d.fold] }; save(); render(); }
   else if (d.newmeal !== undefined) { sheetState = null; openMealEditor(null, { after: 'foods' }); }
@@ -395,6 +398,7 @@ function loadDb() {
       } catch { /* bestand ontbreekt of offline zonder cache */ }
     }
     DB.ready = true;
+    if (MIL && (tab === 'diary' || tab === 'week') && !sheetState) render(); // CO₂-koppeling van merkproducten kan nu
     if (sheetState?.tab === 'search' && $('#q')) searchLocal($('#q').value);
   })();
   return DB.loading;
@@ -788,6 +792,14 @@ function saveQuick(entry) {
   toast(`✓ ${e.name} · ${r0(kcal)} kcal`);
 }
 
+// ---------- overzicht (week | milieu) ----------
+function renderOverview() {
+  const sub = S.ovTab === 'milieu' ? 'milieu' : 'week';
+  view.innerHTML = `<div class="seg ovseg">${[['week', '📊 Week'], ['milieu', '🌍 Milieu']]
+    .map(([k, l]) => `<button data-ov="${k}" class="${sub === k ? 'on' : ''}">${l}</button>`).join('')}</div><div id="ov"></div>`;
+  sub === 'milieu' ? renderMilieu() : renderWeek();
+}
+
 // ---------- week ----------
 let weekOffset = 0;
 function renderWeek() {
@@ -803,7 +815,7 @@ function renderWeek() {
   const label = weekOffset === 0 ? 'Deze week' : weekOffset === -1 ? 'Vorige week'
     : `${parseYmd(days[0]).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' })} – ${parseYmd(days[6]).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' })}`;
   const short = d => parseYmd(d).toLocaleDateString('nl-NL', { weekday: 'short' }).replace('.', '');
-  view.innerHTML = `
+  $('#ov').innerHTML = `
     <div class="datenav"><button class="icon" data-wk="-1">‹</button><span class="datebtn">${label}</span>
       <button class="icon" data-wk="1" ${weekOffset >= 0 ? 'disabled style="opacity:.3"' : ''}>›</button></div>
     <section class="card"><div class="stat">
@@ -829,6 +841,177 @@ function barChart(data, goal, unit, color) {
     ${data.map((d, i) => `<rect x="${L + i * bw + 6}" y="${y(d.v)}" width="${bw - 12}" height="${Math.max(0, H - B - y(d.v))}" rx="4"
       fill="${color}" opacity="${d.v >= goal ? 1 : 0.55}"><title>${d.d}: ${r0(d.v)} ${unit}</title></rect>
       <text x="${L + i * bw + bw / 2}" y="${H - 4}" text-anchor="middle">${d.l}</text>`).join('')}</svg>`;
+}
+
+// ---------- milieu (CO₂) ----------
+// Bronnen: RIVM Database milieubelasting voedingsmiddelen 2024 (CC BY 4.0), RIVM-rapport 2024-0101, NEVO-online 2025/9.0.
+// Basisproducten (NEVO) → eigen RIVM-waarde of gemiddelde van hun NEVO-groep. Merkproducten → automatisch gekoppeld via de naam.
+// Eten zonder koppeling (bv. snel toegevoegd) wordt geschat met jouw eigen CO₂ per kcal van de afgelopen 7 dagen.
+let MIL = null, milLoading = null;
+function loadMilieu() {
+  if (milLoading) return milLoading;
+  milLoading = fetch('data/milieu.json?v=1').then(r => r.ok ? r.json() : null).then(j => {
+    MIL = j; if (MIL && (tab === 'diary' || (tab === 'week' && S.ovTab === 'milieu')) && !sheetState) render();
+  }).catch(() => { milLoading = null; });
+  return milLoading;
+}
+const NAME_STOP = new Set(['met', 'van', 'en', 'de', 'het', 'een', 'in', 'op', 'voor', 'naturel', 'gem', 'ah', 'jumbo', 'lidl', 'aldi', 'plus', 'bio', 'biologisch', 'the', 'and', 'with']);
+const nameTokens = s => normTxt(s).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length >= 3 && !NAME_STOP.has(w) && !/^\d/.test(w));
+// veelgebruikte woorden → hoe NEVO ze noemt
+const NAME_ALIAS = { brood: ['tarwebrood'], boterham: ['tarwebrood'], eieren: ['kippen'], eitje: ['kippen'], eitjes: ['kippen'],
+  rundergehakt: ['gehakt', 'runder'], gehakt: ['gehakt', 'hoh'], penne: ['pasta', 'witte'], spaghetti: ['pasta', 'witte'], macaroni: ['pasta', 'witte'],
+  fusilli: ['pasta', 'witte'], pasta: ['pasta', 'witte'], kipdijfilet: ['kip', 'vel'], kippendijfilet: ['kip', 'vel'], kipdij: ['kip', 'vel'], kippendij: ['kip', 'vel'], havervlokken: ['vlokken', 'haver'], havermout: ['vlokken', 'haver'] };
+let nevoIndex = null;
+const matchCache = new Map();
+function matchNevo(name) {
+  if (!DB.ready) return undefined; // nog niet te bepalen
+  if (matchCache.has(name)) return matchCache.get(name);
+  if (!nevoIndex) {
+    nevoIndex = new Map();
+    for (const it of DB.list) if (it.src === 'nevo') {
+      const toks = nameTokens(it.row[1]);
+      it.toks = toks;
+      for (const t of new Set(toks)) (nevoIndex.get(t) || nevoIndex.set(t, []).get(t)).push(it);
+    }
+  }
+  const toks = [...new Set(nameTokens(name).flatMap(t => NAME_ALIAS[t] || [t]))];
+  const wOf = t => t.length >= 5 ? 1.5 : 1;
+  const totalW = toks.reduce((s, t) => s + wOf(t), 0);
+  const hit = new Map(); // item → { w, nt: Set van geraakte NEVO-woorden }
+  const mark = (it, w, nt) => { const h = hit.get(it) || { w: 0, nt: new Set() }; h.w += w; h.nt.add(nt); hit.set(it, h); };
+  for (const t of toks) {
+    const exact = new Set(nevoIndex.get(t) || []);
+    for (const it of exact) mark(it, wOf(t), t);
+    if (t.length < 5) continue;
+    const part = new Map(); // deel van een samengesteld woord, bv. rundergehakt ↔ gehakt (max. 1 woordgewicht per item)
+    for (const [k, list] of nevoIndex) {
+      if (k === t || k.length < 4 || !(t.includes(k) || k.includes(t))) continue;
+      for (const it of list) if (!exact.has(it)) { const p = part.get(it) || { w: 0, ks: [] }; p.w += 0.7; p.ks.push(k); part.set(it, p); }
+    }
+    for (const [it, p] of part) { mark(it, Math.min(1, p.w) * wOf(t), p.ks[0]); p.ks.forEach(k => hit.get(it).nt.add(k)); }
+  }
+  let best = null, bestS = 0;
+  for (const [it, h] of hit) {
+    if (h.w < totalW * 0.5) continue; // minder dan de helft van de naam geraakt → liever schatten dan fout koppelen
+    const s = h.w + (h.nt.has(it.toks[0]) ? 1 : 0) - 0.35 * Math.max(0, it.toks.length - h.nt.size) + (MIL?.co2[it.row[0]] != null ? 0.3 : 0);
+    if (s > bestS) { best = it; bestS = s; }
+  }
+  const code = best ? best.row[0] : null;
+  matchCache.set(name, code);
+  return code;
+}
+// CO₂ per kg en productgroep voor een product; null = geen koppeling, undefined = database nog niet geladen
+function foodCO2(food) {
+  if (!MIL || !food || food.fixed) return null;
+  const code = String(food.code || '').startsWith('n_') ? food.code.slice(2) : matchNevo(food.name || '');
+  if (code === undefined) return undefined;
+  if (!code) return null;
+  const g = MIL.nevoGroup[code], perKg = MIL.co2[code] ?? (g != null ? MIL.groupAvg[g] : null);
+  return perKg == null ? null : { perKg, key: g != null ? MIL.reportKey[g] : 'overig' };
+}
+function dayCO2Raw(date) {
+  const r = { kg: 0, kcalM: 0, kcalU: 0, by: {} };
+  const add = (food, grams, kcal) => {
+    const c = foodCO2(food);
+    if (c) { const kg = c.perKg * grams / 1000; r.kg += kg; r.kcalM += kcal; r.by[c.key] = (r.by[c.key] || 0) + kg; }
+    else r.kcalU += kcal;
+  };
+  for (const e of S.diary[date] || []) {
+    if (e.kind === 'meal' && e.mtype === 'compose') e.parts.forEach(p => add(p.food, gramsOf(p.food, p.unit, num(p.amount) || 0) * e.mult, partNutr(p, e.mult).kcal));
+    else if (e.kind === 'meal' || e.unit === 'quick') r.kcalU += e.n?.kcal || 0;
+    else add(S.foods[e.key] || { code: e.key, name: e.name }, e.grams || 0, e.n?.kcal || 0);
+  }
+  return r;
+}
+function personalRate() { // kg CO₂ per kcal van gekoppeld eten, afgelopen 7 dagen
+  let kg = 0, kcal = 0;
+  for (let i = 0; i < 7; i++) { const r = dayCO2Raw(addDays(today(), -i)); kg += r.kg; kcal += r.kcalM; }
+  return kcal >= 300 ? kg / kcal : null;
+}
+function dayCO2(date, rate = personalRate()) {
+  const r = dayCO2Raw(date);
+  r.est = rate != null ? r.kcalU * rate : 0;
+  r.total = r.kg + r.est;
+  r.estShare = r.kcalM + r.kcalU ? r.kcalU / (r.kcalM + r.kcalU) : 0;
+  return r;
+}
+function profileRef() {
+  const p = S.profile;
+  if (!MIL || !p?.sex || !p.birthYear) return null;
+  const age = new Date().getFullYear() - p.birthYear;
+  let i = MIL.ages.findIndex(([a, b]) => age >= a && age <= b);
+  if (i < 0) i = age < 1 ? 0 : MIL.ages.length - 1;
+  const [a, b] = MIL.ages[i];
+  const t = MIL.ref[p.sex];
+  return { i, total: t.totaal[i], by: Object.fromEntries(Object.keys(MIL.labels).map(k => [k, t[k]?.[i] ?? 0])),
+    label: `${p.sex === 'm' ? (age < 18 ? 'jongens' : 'mannen') : (age < 18 ? 'meisjes' : 'vrouwen')} ${a}–${b} jaar` };
+}
+const kgFmt = v => r1(v).toLocaleString('nl-NL', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const kg2 = v => (Math.round((v || 0) * 100) / 100).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pctTxt = (v, ref) => { const p = Math.round((v / ref - 1) * 100); return p <= 0 ? `${-p}% onder gemiddeld` : `${p}% boven gemiddeld`; };
+function co2Meter(v, ref, big) {
+  const max = Math.max(ref * 1.6, v * 1.08), w = Math.min(100, v / max * 100), m = ref / max * 100;
+  return `<div class="meter ${big ? 'big' : ''}"><div class="mfill ${v > ref ? 'over' : ''}" style="width:${w}%"></div>
+    <div class="mmark" style="left:${m}%"><span>gem. ${kg2(ref)}</span></div></div>`;
+}
+function co2Line() { // kleine regel in het dagboek
+  if (!MIL || !(S.diary[day] || []).length) return '';
+  const r = dayCO2(day), ref = profileRef();
+  return `<button class="co2line" data-co2>🌍 <b>${kgFmt(r.total)} kg CO₂</b> ${day === today() ? 'vandaag' : ''}
+    ${ref ? `<span class="${r.total > ref.total ? 'neg' : 'ok'}">· ${pctTxt(r.total, ref.total)}</span>` : ''}<span class="chev">›</span></button>`;
+}
+function renderMilieu() {
+  const box = $('#ov');
+  if (!MIL) { box.innerHTML = '<section class="card"><p class="muted" style="margin:0">Milieugegevens laden…</p></section>'; loadMilieu(); return; }
+  if (!S.profile?.sex || !S.profile?.birthYear) {
+    box.innerHTML = `<section class="card"><h3 style="margin-bottom:6px">🌍 Je voedselvoetafdruk</h3>
+      <p class="muted" style="margin:0 0 12px">Om je te vergelijken met mensen zoals jij, heb ik twee dingen nodig. Dit blijft op je telefoon.</p>
+      <div class="grid2"><label class="f"><span>Geslacht</span><select id="pSex"><option value="">Kies…</option><option value="m">Man</option><option value="v">Vrouw</option></select></label>
+      <label class="f"><span>Geboortejaar</span><input id="pYear" inputmode="numeric" placeholder="bv. 1998"></label></div>
+      <button class="primary addbig" id="pSave">Bekijk mijn voetafdruk</button></section>`;
+    $('#pSave').onclick = () => {
+      const sex = $('#pSex').value, y = num($('#pYear').value), cy = new Date().getFullYear();
+      if (!sex) return toast('Kies je geslacht');
+      if (!y || y < cy - 100 || y > cy - 1) return toast('Vul een geldig geboortejaar in');
+      S.profile = { sex, birthYear: Math.round(y) }; save(); render();
+    };
+    return;
+  }
+  const ref = profileRef(), rate = personalRate();
+  const td = dayCO2(today(), rate);
+  const days = Array.from({ length: 7 }, (_, i) => addDays(today(), -i)).filter(d => (S.diary[d] || []).length);
+  const week = days.map(d => dayCO2(d, rate));
+  const wAvg = week.length ? week.reduce((s, r) => s + r.total, 0) / week.length : 0;
+  const by = {};
+  week.forEach(r => { for (const [k, v] of Object.entries(r.by)) by[k] = (by[k] || 0) + v / week.length; });
+  const estW = week.length ? week.reduce((s, r) => s + r.est, 0) / week.length : 0;
+  const keys = Object.keys(MIL.labels).filter(k => k !== 'overig').sort((a, b) => Math.max(by[b] || 0, ref.by[b]) - Math.max(by[a] || 0, ref.by[a])).slice(0, 6);
+  const gmax = Math.max(...keys.map(k => Math.max(by[k] || 0, ref.by[k])), 0.01);
+  const estShareW = week.length ? week.reduce((s, r) => s + r.kcalU, 0) / Math.max(1, week.reduce((s, r) => s + r.kcalM + r.kcalU, 0)) : 0;
+  box.innerHTML = `
+    <section class="card">
+      <div class="row" style="justify-content:space-between"><h3>Vandaag</h3><small>vergeleken met ${ref.label} · <button class="link" data-tab-go="settings" style="padding:0">wijzig</button></small></div>
+      ${(S.diary[today()] || []).length ? `<div class="co2big"><b>${kgFmt(td.total)}</b> kg CO₂</div>
+        ${co2Meter(td.total, ref.total, true)}<p class="co2pct ${td.total > ref.total ? 'neg' : 'ok'}">${pctTxt(td.total, ref.total)}</p>`
+        : '<p class="muted">Nog niets gelogd vandaag.</p>'}
+    </section>
+    <section class="card"><h3>Gemiddeld per dag · afgelopen 7 dagen</h3>
+      ${week.length ? `<div class="co2big sm"><b>${kgFmt(wAvg)}</b> kg CO₂ <small>(${week.length} gelogde dag${week.length === 1 ? '' : 'en'})</small></div>
+        ${co2Meter(wAvg, ref.total)}<p class="co2pct ${wAvg > ref.total ? 'neg' : 'ok'}">${pctTxt(wAvg, ref.total)}</p>` : '<p class="muted">Nog geen gelogde dagen.</p>'}
+    </section>
+    ${week.length ? `<section class="card"><h3>Grootste productgroepen</h3><p class="muted" style="margin:2px 0 10px;font-size:13px">Gemiddeld per dag, afgelopen 7 dagen</p>
+      ${keys.map(k => `<div class="grp"><div class="grp-l"><span>${MIL.labels[k]}</span><small>jij ${kg2(by[k])} · gem. ${kg2(ref.by[k])} kg</small></div>
+        <div class="gbar"><div class="you" style="width:${(by[k] || 0) / gmax * 100}%"></div></div>
+        <div class="gbar"><div class="avg" style="width:${ref.by[k] / gmax * 100}%"></div></div></div>`).join('')}
+      <p class="legend"><span class="you"></span> jij <span class="avg"></span> gemiddeld ${ref.label}</p>
+      ${estW > 0.005 ? `<p class="muted" style="font-size:12px;margin:8px 0 0">Plus ${kgFmt(estW)} kg geschat voor eten zonder koppeling (${Math.round(estShareW * 100)}% van je calorieën, zoals snel toegevoegd), op basis van je eigen gemiddelde.</p>` : ''}
+      ${rate == null && estShareW > 0 ? '<p class="muted" style="font-size:12px;margin:8px 0 0">Nog te weinig gekoppeld eten om de rest te schatten.</p>' : ''}
+    </section>` : ''}
+    <section class="card src"><small>CO₂-cijfers: RIVM Database milieubelasting voedingsmiddelen 2024 (CC BY 4.0), van productie tot en met consumptie.
+      Gemiddelden: RIVM-rapport 2024-0101 (voedselconsumptie 2019–2021). Productgroepen: gebaseerd op gegevens van ${NEVO_SRC}.
+      Merkproducten worden automatisch gekoppeld aan een vergelijkbaar basisproduct; de uitkomst is een schatting.
+      Het RIVM vraagt de cijfers niet te gebruiken om losse producten met elkaar te vergelijken – wel productgroepen.</small></section>`;
+  const go = box.querySelector('[data-tab-go]'); if (go) go.onclick = () => setTab('settings');
 }
 
 // ---------- producten ----------
@@ -899,6 +1082,11 @@ function renderSettings() {
           <option value="0">Op gewicht</option><option value="-400">Cut (−400)</option></select></label>
       </div>
       <button class="ghost addbig" id="calc">Bereken calorieën</button></section>
+    <section class="card"><h3 style="margin-bottom:6px">🌍 Milieu</h3>
+      <p class="muted" style="margin:0 0 10px;font-size:13px">Om je voetafdruk te vergelijken met mensen van jouw geslacht en leeftijd.</p>
+      <div class="grid2"><label class="f"><span>Geslacht</span><select id="sSex"><option value="">–</option>
+        <option value="m" ${S.profile?.sex === 'm' ? 'selected' : ''}>Man</option><option value="v" ${S.profile?.sex === 'v' ? 'selected' : ''}>Vrouw</option></select></label>
+      <label class="f"><span>Geboortejaar</span><input id="sYear" inputmode="numeric" value="${S.profile?.birthYear || ''}"></label></div></section>
     <section class="card"><h3 style="margin-bottom:6px">Feestjes</h3>
       <label class="row" style="justify-content:space-between"><span>Geluid bij confetti</span>
         <input type="checkbox" id="sSound" ${s.sound ? 'checked' : ''} style="width:auto;flex:0 0 auto;transform:scale(1.4)"></label>
@@ -917,6 +1105,12 @@ function renderSettings() {
       ? ` <span class="neg">(${diff > 0 ? '+' : ''}${diff} t.o.v. je calorieëndoel)</span>` : ' ✓');
   };
   ['sK', 'sP', 'sC', 'sF'].forEach(id => $('#' + id).oninput = hint); hint();
+  const saveProfile = () => {
+    const sex = $('#sSex').value, y = Math.round(num($('#sYear').value) || 0), cy = new Date().getFullYear();
+    if (!sex || y < cy - 100 || y > cy - 1) return; // pas opslaan als beide geldig zijn
+    S.profile = { sex, birthYear: y }; save(); toast('Milieugegevens opgeslagen');
+  };
+  $('#sSex').onchange = saveProfile; $('#sYear').onchange = saveProfile;
   $('#sSound').onchange = e => { S.settings.sound = e.target.checked; save(); toast(e.target.checked ? 'Geluid aan' : 'Geluid uit'); };
   $('#testCel').onclick = () => celebrate('🎉', 'Zo ziet een feestje eruit!', 'Haal je doel voor het echte werk');
   loadDb().then(() => {
@@ -1484,6 +1678,7 @@ render();
 checkImport();
 addEventListener('hashchange', checkImport);
 setTimeout(loadDb, 400);
+setTimeout(loadMilieu, 200);
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => { });
 // dag wisselt om middernacht terwijl de app open staat
 document.addEventListener('visibilitychange', () => {

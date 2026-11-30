@@ -36,6 +36,9 @@ GitHub Pages zet de nieuwe versie binnen 1-2 minuten online; de app haalt hem op
 ## Productdatabase (offline)
 - `data/off.json` – Nederlandse en Belgische producten met barcode uit **Open Food Facts** (ODbL), gebouwd met `node tools/build-off.js`.
 - `data/nevo.json` – basisproducten, **gebaseerd op gegevens van NEVO-online versie 2025/9.0, RIVM, Bilthoven**. Waarden ongewijzigd overgenomen (alleen kcal, eiwit, koolhydraten, vet, vezels, suikers), gebouwd met `node tools/build-nevo.js` uit het RIVM-bestand in `nevo/` (niet in de repository). Producten die je in de app zelf aanpast worden eigen producten.
+- `data/milieu.json` – CO₂ per NEVO-product uit de **RIVM Database milieubelasting voedingsmiddelen 2024** (CC BY 4.0, tot en met consumptie)
+  en referentiewaarden per geslacht/leeftijd uit **RIVM-rapport 2024-0101** (Tabel C.1.a/b). Gebouwd met `node tools/build-milieu.js`
+  uit de bestanden in `milieu/src/` (niet in de repository). Zie `milieu/referentie-rivm-2024-0101.md`.
 - Nieuwe versie van een bestand? Verhoog `?v=` in `DB_FILES` in `app.js`, dan downloaden telefoons hem opnieuw.
 
 ## Lokaal testen op de PC
