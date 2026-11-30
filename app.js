@@ -2,7 +2,7 @@
 /* NutriLog – calorie- & eiwittracker voor je telefoon.
    Alles wordt lokaal op het toestel bewaard (localStorage). Onbekende barcodes worden opgezocht in Open Food Facts. */
 
-const VERSION = '1.5.0';
+const VERSION = '1.5.1';
 const NEVO_SRC = 'NEVO-online versie 2025/9.0, RIVM, Bilthoven';
 
 // ---------- helpers ----------
@@ -257,7 +257,7 @@ function renderDiary() {
 }
 
 view.addEventListener('click', e => {
-  const el = e.target.closest('[data-act],[data-add],[data-copy],[data-entry],[data-water],[data-food],[data-newfood],[data-wk],[data-medit],[data-savemeal],[data-newmeal],[data-mealedit]');
+  const el = e.target.closest('[data-act],[data-add],[data-copy],[data-entry],[data-water],[data-food],[data-newfood],[data-wk],[data-medit],[data-savemeal],[data-newmeal],[data-mealedit],[data-fold]');
   if (!el) return;
   const d = el.dataset;
   if (d.act === 'prev') { day = addDays(day, -1); render(); }
@@ -277,6 +277,7 @@ view.addEventListener('click', e => {
     if (entry) { sheetState = { meal: entry.meal, tab: 'quick' }; openMealAdd(entryAsMeal(entry), entry); }
   }
   else if (d.savemeal) saveMealFromDiary(d.savemeal);
+  else if (d.fold) { if (foodFilter.trim()) return; S.fold = { ...(S.fold || {}), [d.fold]: !(S.fold || {})[d.fold] }; save(); render(); }
   else if (d.newmeal !== undefined) { sheetState = null; openMealEditor(null, { after: 'foods' }); }
   else if (d.mealedit) { sheetState = null; openMealEditor(S.meals[d.mealedit], { after: 'foods' }); }
   else if (d.entry) {
@@ -833,26 +834,35 @@ function barChart(data, goal, unit, color) {
 // ---------- producten ----------
 let foodFilter = '';
 function renderFoods() {
-  const words = foodFilter.toLowerCase().split(/\s+/).filter(Boolean);
-  const all = Object.values(S.foods).sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || a.name.localeCompare(b.name, 'nl'));
-  const list = all.filter(f => words.every(w => (f.name + ' ' + (f.brand || '') + ' ' + f.code).toLowerCase().includes(w)));
-  const meals = Object.values(S.meals || {}).sort((a, b) => a.name.localeCompare(b.name, 'nl'));
+  const words = normTxt(foodFilter).split(/\s+/).filter(Boolean);
+  const match = s => words.every(w => normTxt(s).includes(w));
+  const meals = Object.values(S.meals || {}).filter(m => match(m.name))
+    .sort((a, b) => (b.useCount || 0) - (a.useCount || 0) || a.name.localeCompare(b.name, 'nl'));
+  const foods = Object.values(S.foods).filter(f => match(f.name + ' ' + (f.brand || '') + ' ' + f.code))
+    .sort((a, b) => (b.useCount || 0) - (a.useCount || 0) || (b.lastUsed || 0) - (a.lastUsed || 0) || a.name.localeCompare(b.name, 'nl'));
+  const fold = S.fold || {};
+  const open = k => words.length || !fold[k]; // bij zoeken altijd open
+  const head = (k, title, count, btn) => `<div class="cardhead" data-fold="${k}"><h3><span class="chev">${open(k) ? '▾' : '▸'}</span>${title}
+      <small>${count}</small></h3>${btn}</div>`;
+  const kc = (kcal, p, per100) => `<span class="kc">${r0(kcal)}<small>${r1(p)} g eiwit${per100 ? ' /100g' : ''}</small></span>`;
   view.innerHTML = `
-    <section class="card"><div class="row" style="justify-content:space-between"><h3 style="flex:1">🍽 Mijn maaltijden</h3>
-      <button class="ghost" data-newmeal style="flex:0 0 auto">+ Nieuwe maaltijd</button></div>
-      ${meals.length ? `<ul class="list">${meals.map(m => { const n = mealNutr(m); return `
+    <div class="row" style="margin-bottom:12px"><input id="ff" type="search" placeholder="Zoek in maaltijden en producten" value="${esc(foodFilter)}"></div>
+    <section class="card">
+      ${head('meals', '🍽 Mijn maaltijden', meals.length, '<button class="ghost" data-newmeal aria-label="Nieuwe maaltijd">+ Nieuw</button>')}
+      ${!open('meals') ? '' : meals.length ? `<ul class="list">${meals.map(m => { const n = mealNutr(m); return `
         <li data-mealedit="${m.id}"><span class="memoji">${m.emoji}</span><div class="grow"><b>${esc(m.name)}</b>
-        <small>${mealSub(m)}${m.useCount ? ' · ' + m.useCount + '× gelogd' : ''}</small></div>
-        <span class="kc">${r0(n.kcal)}<small>${r0(n.p)} g eiwit</small></span></li>`; }).join('')}</ul>`
-        : '<p class="muted" style="margin:6px 0 0">Nog geen maaltijden. Maak er een aan, of tik in je dagboek op “💾 Bewaar als maaltijd”.</p>'}</section>
-    <section class="card"><h3>Jouw producten</h3>
-      <p class="muted" style="margin:4px 0 0">${all.length} product(en). Alles wat je scant of aanmaakt staat hier en werkt ook offline.</p></section>
-    <div class="row" style="margin-bottom:12px"><input id="ff" type="search" placeholder="Filter op naam, merk of barcode" value="${esc(foodFilter)}">
-      <button class="primary" data-newfood style="flex:0 0 auto">+ Nieuw</button></div>
-    <section class="card" style="padding-top:4px">${list.length ? `<ul class="list">${list.map(f => `
-      <li data-food="${esc(f.code)}">${f.img ? `<img src="${esc(f.img)}" alt="" loading="lazy">` : ''}<div class="grow"><b>${f.fav ? '★ ' : ''}${esc(f.name)}</b>
-      <small>${esc([f.brand, isCode(f.code) ? f.code : 'eigen product', f.useCount ? f.useCount + '× gelogd' : ''].filter(Boolean).join(' · '))}</small></div>
-      <span class="kc">${r0(f.per100?.kcal)}<small>${r1(f.per100?.p)} g eiwit</small></span></li>`).join('')}</ul>` : '<p class="muted">Geen producten.</p>'}</section>`;
+        <small>${mealSub(m)}${m.useCount ? ' · ' + m.useCount + '× gelogd' : ''}</small></div>${kc(n.kcal, n.p)}</li>`; }).join('')}</ul>`
+        : `<p class="muted" style="margin:8px 0 0">${words.length ? 'Geen maaltijden gevonden.' : 'Nog geen maaltijden. Maak er een aan, of tik in je dagboek op “💾 Bewaar als maaltijd”.'}</p>`}
+    </section>
+    <section class="card">
+      ${head('foods', '🥫 Jouw producten', foods.length, '<button class="ghost" data-newfood aria-label="Nieuw product">+ Nieuw</button>')}
+      ${!open('foods') ? '' : foods.length ? `<ul class="list">${foods.map(f => `
+        <li data-food="${esc(f.code)}">${f.img ? `<img src="${esc(f.img)}" alt="" loading="lazy">` : '<span class="memoji">🥫</span>'}
+        <div class="grow"><b>${f.fav ? '★ ' : ''}${esc(f.name)}</b>
+        <small>${esc([f.brand, f.useCount ? f.useCount + '× gelogd' : 'nog niet gelogd'].filter(Boolean).join(' · '))}</small></div>
+        ${kc(f.per100?.kcal, f.per100?.p, true)}</li>`).join('')}</ul>`
+        : `<p class="muted" style="margin:8px 0 0">${words.length ? 'Geen producten gevonden.' : 'Nog geen producten. Alles wat je scant of aanmaakt komt hier en werkt ook offline.'}</p>`}
+    </section>`;
   const ff = $('#ff');
   ff.oninput = () => { foodFilter = ff.value; const pos = ff.selectionStart; renderFoods(); const n = $('#ff'); n.focus(); n.setSelectionRange(pos, pos); };
 }

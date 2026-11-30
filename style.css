@@ -102,6 +102,13 @@ label.f { display: block; margin-bottom: 10px; } label.f > span { display: block
 .meal h3 small { font-weight: 400; }
 .mealbtns { display: flex; gap: 4px 14px; margin-top: 6px; flex-wrap: wrap; }
 
+/* producten-tab: kaartkop met titel + knop, inklapbaar */
+.cardhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; user-select: none; }
+.cardhead h3 { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.cardhead h3 small { font-weight: 400; font-size: 13px; }
+.cardhead .chev { color: var(--muted); font-size: 13px; width: 12px; }
+.cardhead .ghost { flex: 0 0 auto; padding: 8px 12px; font-size: 14px; }
+
 /* vaste maaltijden */
 .memoji { font-size: 26px; width: 40px; text-align: center; flex: 0 0 auto; }
 li.subparts { display: block; cursor: default; padding: 4px 0 6px 50px; border-top: 0; }
