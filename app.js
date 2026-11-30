@@ -2,7 +2,7 @@
 /* NutriLog – calorie- & eiwittracker voor je telefoon.
    Alles wordt lokaal op het toestel bewaard (localStorage). Onbekende barcodes worden opgezocht in Open Food Facts. */
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 
 // ---------- helpers ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -310,6 +310,7 @@ function renderAdd() {
 
 function foodRow(f, tag, plus = true) {
   resultCache[f.code] = f;
+  if (!tag && f.source === 'nevo') tag = 'basis';
   const known = S.foods[f.code];
   const portion = known ? defaultPortion(known) : null;
   const sub = portion ? (portion.unit === 'serving' ? `${r1(portion.amount)}× portie` : `${r0(portion.amount)} g`) : (f.servingG ? `portie ${r0(f.servingG)} g` : '');
@@ -353,33 +354,84 @@ function bodyQuick() {
   const qs = $('#qs'); if (qs) qs.onclick = openScanner;
 }
 
+// --- offline productdatabase (Open Food Facts NL/BE + NEVO basisproducten)
+const DB_FILES = [{ url: 'data/off.json?v=1', src: 'off' }, { url: 'data/nevo.json?v=1', src: 'nevo' }];
+const DB = { ready: false, loading: null, byCode: new Map(), list: [], built: '' };
+const normTxt = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+function loadDb() {
+  if (DB.loading) return DB.loading;
+  DB.loading = (async () => {
+    for (const { url, src } of DB_FILES) {
+      try {
+        const r = await fetch(url);
+        if (!r.ok) continue;
+        const j = await r.json();
+        if (src === 'off') DB.built = j.built || '';
+        for (const row of j.rows) {
+          const item = { row, src, s: normTxt(row[1] + ' ' + row[2]) };
+          DB.list.push(item);
+          if (src === 'off') DB.byCode.set(row[0], item);
+        }
+      } catch { /* bestand ontbreekt of offline zonder cache */ }
+    }
+    DB.ready = true;
+    if (sheetState?.tab === 'search' && $('#q')) searchLocal($('#q').value);
+  })();
+  return DB.loading;
+}
+function dbFood({ row, src }) {
+  const [id, name, brand, kcal, p, c, f, serv] = row;
+  return { code: src === 'nevo' ? 'n_' + id : id, name, brand, per100: { kcal, p, c, f, fib: 0, sug: 0, salt: 0 }, servingG: serv || null, source: src };
+}
+function searchDb(q, limit = 40) {
+  const words = normTxt(q).split(/\s+/).filter(Boolean);
+  if (!words.length || !DB.ready) return [];
+  const hits = [];
+  for (const it of DB.list) {
+    if (!words.every(w => it.s.includes(w))) continue;
+    const start = it.s.startsWith(words[0]) ? 3 : it.s.includes(' ' + words[0]) ? 1 : 0;
+    hits.push([start + (it.src === 'nevo' ? 2 : 0) + Math.log10(1 + it.row[8]) - it.row[1].length / 60, it]);
+  }
+  hits.sort((a, b) => b[0] - a[0]);
+  return hits.slice(0, limit).map(h => dbFood(h[1]));
+}
+
 // --- zoeken
-let searchSeq = 0;
+let searchSeq = 0, searchT;
 function bodySearch() {
   const body = $('#addBody');
-  body.innerHTML = `<form id="sForm" class="row"><input id="q" type="search" enterkeyhint="search" placeholder="Zoek product of merk…" autocomplete="off" value="${esc(sheetState.lastQ || '')}">
-    <button class="primary" style="flex:0 0 auto">Online</button></form><div id="rLocal"></div><div id="rOnl"></div>`;
+  body.innerHTML = `<form id="sForm" class="row"><input id="q" type="search" enterkeyhint="search" placeholder="Zoek product of merk…" autocomplete="off" value="${esc(sheetState.lastQ || '')}"></form>
+    <div id="rLocal"></div><div id="rOnl"></div>`;
   bindPick(body);
   const q = $('#q');
-  q.oninput = () => { sheetState.lastQ = q.value; searchLocal(q.value); };
-  $('#sForm').onsubmit = e => { e.preventDefault(); q.blur(); searchOnline(q.value.trim()); };
+  q.oninput = () => { sheetState.lastQ = q.value; clearTimeout(searchT); searchT = setTimeout(() => searchLocal(q.value), 120); };
+  $('#sForm').onsubmit = e => { e.preventDefault(); q.blur(); };
   setTimeout(() => q.focus(), 50);
-  if (sheetState.lastQ) searchLocal(sheetState.lastQ);
+  searchLocal(sheetState.lastQ || '');
 }
 function searchLocal(q) {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!$('#rLocal')) return;
+  const words = normTxt(q).split(/\s+/).filter(Boolean);
   const mine = !words.length ? [] : Object.values(S.foods)
-    .filter(f => words.every(w => (f.name + ' ' + (f.brand || '')).toLowerCase().includes(w)))
+    .filter(f => words.every(w => normTxt(f.name + ' ' + (f.brand || '')).includes(w)))
     .sort((a, b) => (b.useCount || 0) - (a.useCount || 0)).slice(0, 30);
-  $('#rLocal').innerHTML = words.length
-    ? (listSection('Jouw producten', mine) || '<p class="muted">Niet in je eigen producten. Tik op <b>Online</b> om Open Food Facts te doorzoeken.</p>')
-    : '<p class="muted">Typ om je eigen producten te doorzoeken. <b>Online</b> zoekt in Open Food Facts.</p>';
+  const seen = new Set(mine.map(f => f.code));
+  const db = searchDb(q).filter(f => !seen.has(f.code));
   $('#rOnl').innerHTML = '';
+  if (!words.length) {
+    $('#rLocal').innerHTML = `<p class="muted">Typ een product of merk. ${DB.ready ? `Je zoekt offline in ${DB.list.length.toLocaleString('nl-NL')} producten.` : 'Database wordt geladen…'}</p>`;
+    return;
+  }
+  $('#rLocal').innerHTML = listSection('Jouw producten', mine) + listSection('Database', db)
+    + (!DB.ready ? '<p class="muted">Database wordt geladen…</p>' : '')
+    + `<p class="muted" style="margin-top:14px">${mine.length + db.length ? 'Niet gevonden?' : 'Niets gevonden.'}
+       <button class="link" id="onl">Zoek online</button> of <button class="link" id="mk">maak het zelf aan</button></p>`;
+  $('#onl').onclick = () => searchOnline(q.trim());
+  $('#mk').onclick = () => { sheetState.tab = 'new'; sheetState.prefillName = q.trim(); renderAdd(); };
 }
 async function searchOnline(q) {
   if (!q) return;
   sheetState.lastQ = q;
-  searchLocal(q);
   const seq = ++searchSeq, out = $('#rOnl');
   if (!navigator.onLine) { out.innerHTML = '<p class="muted">Je bent offline – online zoeken kan niet.</p>'; return; }
   out.innerHTML = '<p class="muted">Zoeken in Open Food Facts…</p>';
@@ -519,6 +571,8 @@ async function lookupBarcode(raw) {
   if (code.length === 12) variants.push('0' + code);
   if (code.length === 13 && code[0] === '0') variants.push(code.slice(1));
   for (const v of variants) if (S.foods[v]) return openPortion(S.foods[v]);
+  await loadDb();
+  for (const v of variants) if (DB.byCode.has(v)) return openPortion(dbFood(DB.byCode.get(v)));
 
   if (!navigator.onLine) {
     toast('Offline en nog niet bekend – voeg het zelf toe');
@@ -800,6 +854,8 @@ function renderSettings() {
           <option value="0">Op gewicht</option><option value="-400">Cut (−400)</option></select></label>
       </div>
       <button class="ghost addbig" id="calc">Bereken calorieën</button></section>
+    <section class="card"><h3 style="margin-bottom:6px">Productdatabase</h3>
+      <p class="muted" style="margin:0" id="dbInfo"></p></section>
     <section class="card"><h3 style="margin-bottom:6px">Back-up</h3>
       <p class="muted" style="margin:0 0 10px">Je gegevens staan alleen op deze telefoon (${days} dag(en), ${Object.keys(S.foods).length} producten). Maak af en toe een back-up.</p>
       <div class="row"><button class="ghost" id="exp">⬇ Back-up maken</button>
@@ -812,6 +868,14 @@ function renderSettings() {
       ? ` <span class="neg">(${diff > 0 ? '+' : ''}${diff} t.o.v. je calorieëndoel)</span>` : ' ✓');
   };
   ['sK', 'sP', 'sC', 'sF'].forEach(id => $('#' + id).oninput = hint); hint();
+  loadDb().then(() => {
+    const el = $('#dbInfo'); if (!el) return;
+    const nevo = DB.list.filter(i => i.src === 'nevo').length;
+    el.textContent = DB.list.length
+      ? `${DB.byCode.size.toLocaleString('nl-NL')} producten met barcode (Open Food Facts${DB.built ? ', ' + DB.built.split('-').reverse().join('-') : ''})`
+        + (nevo ? ` + ${nevo.toLocaleString('nl-NL')} basisproducten (NEVO/RIVM)` : '') + '. Werkt offline.'
+      : 'Nog niet geladen – open de app één keer met internet.';
+  });
   $('#sSave').onclick = () => {
     S.settings = { ...s, kcal: num($('#sK').value) || s.kcal, p: num($('#sP').value) ?? s.p, c: num($('#sC').value) ?? s.c, f: num($('#sF').value) ?? s.f,
       waterGoal: num($('#sWg').value) || s.waterGoal, glass: num($('#sGl').value) || s.glass };
@@ -846,6 +910,7 @@ function renderSettings() {
 
 // ---------- start ----------
 render();
+setTimeout(loadDb, 400);
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => { });
 // dag wisselt om middernacht terwijl de app open staat
 document.addEventListener('visibilitychange', () => {

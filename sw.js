@@ -1,6 +1,8 @@
 // Service worker: maakt de app offline bruikbaar.
-// Verhoog CACHE bij elke nieuwe versie, zodat telefoons de update ophalen.
+// App-bestanden: eerst netwerk (altijd nieuwste versie), offline uit de cache.
+// Productdatabase (data/…?v=N): één keer downloaden en daarna altijd uit de cache; nieuwe ?v= = nieuwe download.
 const CACHE = 'nutrilog-1.0.0';
+const DATA_CACHE = 'nldata';
 const ASSETS = ['./', './index.html', './app.js', './style.css', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -13,10 +15,23 @@ self.addEventListener('activate', e => {
     .then(() => self.clients.claim()));
 });
 
+async function dataFirst(req) {
+  const cache = await caches.open(DATA_CACHE);
+  const hit = await cache.match(req);
+  if (hit) return hit;
+  const res = await fetch(req);
+  if (res.ok) {
+    const path = new URL(req.url).pathname;
+    for (const old of await cache.keys()) if (new URL(old.url).pathname === path) await cache.delete(old); // oude versie weg
+    await cache.put(req, res.clone());
+  }
+  return res;
+}
+
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return; // Open Food Facts e.d. gewoon via netwerk
-  // eerst netwerk (altijd nieuwste versie), bij geen verbinding uit de cache
+  if (url.pathname.includes('/data/')) return e.respondWith(dataFirst(e.request));
   e.respondWith(
     fetch(e.request)
       .then(res => { if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); } return res; })
