@@ -2,7 +2,7 @@
 /* NutriLog – calorie- & eiwittracker voor je telefoon.
    Alles wordt lokaal op het toestel bewaard (localStorage). Onbekende barcodes worden opgezocht in Open Food Facts. */
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const NEVO_SRC = 'NEVO-online versie 2025/9.0, RIVM, Bilthoven';
 
 // ---------- helpers ----------
@@ -33,7 +33,7 @@ const OFF_FIELDS = 'code,product_name,product_name_nl,brands,nutriments,serving_
 
 // ---------- opslag ----------
 const KEY = 'nutrilog.v1';
-const DEFAULTS = { settings: { kcal: 2600, p: 150, c: 300, f: 80, weight: 75, waterGoal: 2500, glass: 250 },
+const DEFAULTS = { settings: { kcal: 2600, p: 150, c: 300, f: 80, weight: 75, waterGoal: 2500, glass: 250, sound: true },
   diary: {}, water: {}, foods: {} };
 // oude instellingen (eiwit per kg / vet-%) omzetten naar vaste grammen
 function migrateSettings(s = {}) {
@@ -99,7 +99,10 @@ function setTab(t) {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('active', x.dataset.tab === t));
   render(); scrollTo(0, 0);
 }
-function render() { ({ diary: renderDiary, week: renderWeek, foods: renderFoods, settings: renderSettings })[tab](); }
+function render() {
+  ({ diary: renderDiary, week: renderWeek, foods: renderFoods, settings: renderSettings })[tab]();
+  if (typeof afterRender === 'function') afterRender(); // streak + feestjes (zie onderaan)
+}
 
 // ---------- voeding ----------
 const emptyN = () => ({ kcal: 0, p: 0, c: 0, f: 0, fib: 0, sug: 0, salt: 0 });
@@ -182,12 +185,13 @@ function ring({ value, goal, color, big, small, cls = 'ring', stroke = 10 }) {
     <text x="50" y="52" text-anchor="middle" font-size="${cls === 'ring' ? 21 : 22}" font-weight="700">${big}</text>
     <text x="50" y="${cls === 'ring' ? 66 : 68}" text-anchor="middle" font-size="${cls === 'ring' ? 9 : 11}" style="fill:var(--muted)">${small}</text></svg>`;
 }
-function macroRing(label, v, goal, color) {
+function macroRing(label, v, goal, color, isTarget = false) {
   const left = goal - v;
+  const gold = isTarget && goal > 0 && v >= goal; // doel gehaald → gouden ring
   return `<div class="mring">
-    ${ring({ value: v, goal, color, big: r0(v), small: `/ ${r0(goal)} g`, cls: 'ring-sm', stroke: 9 })}
-    <b style="color:${color}">${label}</b>
-    <small>${left >= 0 ? `nog ${r0(left)} g` : `<span class="neg">${r0(-left)} g te veel</span>`}</small></div>`;
+    ${ring({ value: v, goal, color: gold ? 'var(--gold)' : color, big: r0(v), small: `/ ${r0(goal)} g`, cls: 'ring-sm', stroke: 9 })}
+    <b style="color:${gold ? 'var(--gold)' : color}">${label}</b>
+    <small>${gold ? '<span style="color:var(--gold)">✓ doel gehaald</span>' : left >= 0 ? `nog ${r0(left)} g` : `<span class="neg">${r0(-left)} g te veel</span>`}</small></div>`;
 }
 const bar = (v, goal, color) => `<div class="bar"><div style="width:${Math.min(100, goal ? v / goal * 100 : 0)}%;background:${color}"></div></div>`;
 function dayLabel(d) {
@@ -220,7 +224,7 @@ function renderDiary() {
         <div class="keq"><div><b>${r0(t.kcal)}</b><small>gegeten</small></div><div><b>${r0(g.kcal)}</b><small>doel</small></div></div>
       </div>
       <div class="mrings">
-        ${macroRing('Eiwit', t.p, g.p, 'var(--p)')}
+        ${macroRing('Eiwit', t.p, g.p, 'var(--p)', true)}
         ${macroRing('Koolhydraten', t.c, g.c, 'var(--c)')}
         ${macroRing('Vet', t.f, g.f, 'var(--f)')}
       </div>
@@ -231,7 +235,7 @@ function renderDiary() {
     </div>
     <section class="card water">
       <span style="font-size:24px">💧</span>
-      <div class="grow"><b>${water} ml</b> <small>/ ${wg} ml</small>${bar(water, wg, 'var(--w)')}</div>
+      <div class="grow"><b>${water} ml</b> <small>/ ${wg} ml</small>${bar(water, wg, water >= wg ? 'var(--gold)' : 'var(--w)')}</div>
       <button class="icon" data-water="-1" aria-label="Glas minder">−</button>
       <button class="icon" data-water="1" aria-label="Glas water erbij">+</button>
     </section>
@@ -859,6 +863,10 @@ function renderSettings() {
           <option value="0">Op gewicht</option><option value="-400">Cut (−400)</option></select></label>
       </div>
       <button class="ghost addbig" id="calc">Bereken calorieën</button></section>
+    <section class="card"><h3 style="margin-bottom:6px">Feestjes</h3>
+      <label class="row" style="justify-content:space-between"><span>Geluid bij confetti</span>
+        <input type="checkbox" id="sSound" ${s.sound ? 'checked' : ''} style="width:auto;flex:0 0 auto;transform:scale(1.4)"></label>
+      <button class="link" id="testCel">🎉 Test een feestje</button></section>
     <section class="card"><h3 style="margin-bottom:6px">Productdatabase</h3>
       <p class="muted" style="margin:0" id="dbInfo"></p></section>
     <section class="card"><h3 style="margin-bottom:6px">Back-up</h3>
@@ -873,6 +881,8 @@ function renderSettings() {
       ? ` <span class="neg">(${diff > 0 ? '+' : ''}${diff} t.o.v. je calorieëndoel)</span>` : ' ✓');
   };
   ['sK', 'sP', 'sC', 'sF'].forEach(id => $('#' + id).oninput = hint); hint();
+  $('#sSound').onchange = e => { S.settings.sound = e.target.checked; save(); toast(e.target.checked ? 'Geluid aan' : 'Geluid uit'); };
+  $('#testCel').onclick = () => celebrate('🎉', 'Zo ziet een feestje eruit!', 'Haal je doel voor het echte werk');
   loadDb().then(() => {
     const el = $('#dbInfo'); if (!el) return;
     const nevo = DB.list.filter(i => i.src === 'nevo').length;
@@ -913,11 +923,211 @@ function renderSettings() {
   };
 }
 
+// ---------- streak ----------
+// Telt dagen op rij met ≥1 item. Achteraf aanvullen telt altijd mee (alles wordt uit het dagboek berekend).
+// Elke 7 dagen op rij levert een freeze op (max. 2); een gemiste dag gebruikt er automatisch één.
+const MILESTONES = [7, 14, 30, 50, 100, 365];
+function computeStreak() {
+  const days = new Set(Object.keys(S.diary).filter(d => (S.diary[d] || []).length));
+  const t = today();
+  let streak = 0, freezes = 0, d = [...days].sort()[0];
+  const used = [];
+  if (!d) return { streak: 0, used, todayLogged: false };
+  while (d <= t) {
+    if (days.has(d)) { streak++; if (streak % 7 === 0) freezes = Math.min(2, freezes + 1); }
+    else if (d !== t) { if (freezes > 0) { freezes--; used.push(d); } else streak = 0; } // vandaag nog niet gelogd = nog niet gemist
+    d = addDays(d, 1);
+  }
+  return { streak, used, todayLogged: days.has(t) };
+}
+function updateStreakUI(st) {
+  const el = $('#streak');
+  el.textContent = st.streak ? `🔥 ${st.streak}` : '';
+  el.classList.toggle('dim', !st.todayLogged);
+  el.title = st.todayLogged ? `${st.streak} dagen op rij gelogd` : 'Log vandaag iets om je streak te houden';
+}
+
+// ---------- feestjes ----------
+let celebQueue = [], celebBusy = false;
+function afterRender() {
+  const st = computeStreak();
+  updateStreakUI(st);
+  if ($('#quote')) return; // eerst de ochtendquote wegtikken
+  S.cel ||= { ms: MILESTONES.filter(m => m <= st.streak).pop() || 0, fz: st.used.slice() }; // eerste keer: niets met terugwerkende kracht vieren
+  const t = today(), c = S.cel, done = (c[t] ||= {});
+  let changed = false;
+  // oude dag-markeringen opruimen
+  for (const k of Object.keys(c)) if (/^\d{4}-/.test(k) && k < addDays(t, -7)) { delete c[k]; changed = true; }
+  const tot = totals(t), g = goals();
+  if (!done.p && g.p > 0 && tot.p >= g.p) { done.p = 1; changed = true; celebrate('💪', 'Eiwitdoel gehaald!', `${r0(tot.p)} / ${r0(g.p)} g`); }
+  const w = S.water[t] || 0;
+  if (!done.w && S.settings.waterGoal > 0 && w >= S.settings.waterGoal) { done.w = 1; changed = true; celebrate('💧', 'Waterdoel gehaald!', `${w} ml`); }
+  if (st.streak < c.ms) { c.ms = MILESTONES.filter(m => m <= st.streak).pop() || 0; changed = true; } // streak was gebroken
+  const m = MILESTONES.filter(x => x <= st.streak && x > c.ms).pop();
+  if (m && st.todayLogged) { c.ms = m; changed = true; celebrate('🔥', `${m} dagen op rij!`, 'Wat een reeks – ga zo door'); }
+  const newFz = st.used.filter(d => !c.fz.includes(d));
+  if (newFz.length) {
+    c.fz.push(...newFz); c.fz = c.fz.slice(-20); changed = true;
+    toast(`❄️ Je streak is gered door een freeze (${newFz.map(d => parseYmd(d).toLocaleDateString('nl-NL', { weekday: 'long' })).join(', ')} gemist)`);
+  }
+  if (changed) save();
+}
+function celebrate(icon, title, sub) {
+  celebQueue.push([icon, title, sub]);
+  if (!celebBusy) nextCelebration();
+}
+function nextCelebration() {
+  const item = celebQueue.shift();
+  if (!item) { celebBusy = false; return; }
+  celebBusy = true;
+  const [icon, title, sub] = item;
+  confetti();
+  navigator.vibrate?.([90, 50, 90]);
+  if (S.settings.sound) playChime();
+  const b = document.createElement('div');
+  b.className = 'celebrate';
+  b.innerHTML = `<div class="ci">${icon}</div><b>${esc(title)}</b><small>${esc(sub)}</small>`;
+  document.body.appendChild(b);
+  requestAnimationFrame(() => b.classList.add('show'));
+  setTimeout(() => { b.classList.remove('show'); setTimeout(() => { b.remove(); nextCelebration(); }, 350); }, 2300);
+}
+function confetti() {
+  const cv = document.createElement('canvas');
+  cv.className = 'confetti';
+  const dpr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  document.body.appendChild(cv);
+  const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
+  const colors = ['#22c55e', '#3b82f6', '#f59e0b', '#ec4899', '#facc15', '#a855f7', '#ffffff'];
+  const parts = Array.from({ length: 160 }, () => ({
+    x: W / 2 + (Math.random() - 0.5) * W * 0.3, y: H * 0.35,
+    vx: (Math.random() - 0.5) * 14, vy: -Math.random() * 15 - 5,
+    w: 6 + Math.random() * 6, h: 4 + Math.random() * 5, r: Math.random() * 6, vr: (Math.random() - 0.5) * 0.4,
+    c: colors[(Math.random() * colors.length) | 0],
+  }));
+  const t0 = performance.now();
+  (function frame(now) {
+    const el = now - t0;
+    ctx.clearRect(0, 0, W, H);
+    for (const p of parts) {
+      p.vy += 0.38; p.vx *= 0.99; p.x += p.vx; p.y += p.vy; p.r += p.vr;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r);
+      ctx.globalAlpha = Math.max(0, 1 - el / 2800);
+      ctx.fillStyle = p.c; ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h * Math.abs(Math.cos(p.r * 2)) + 1);
+      ctx.restore();
+    }
+    if (el < 2800) requestAnimationFrame(frame); else cv.remove();
+  })(t0);
+}
+let audioCtx;
+function playChime() {
+  try {
+    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+    const now = audioCtx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => { // C-E-G-C
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'triangle'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, now + i * 0.09);
+      g.gain.exponentialRampToValueAtTime(0.22, now + i * 0.09 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.09 + 0.45);
+      o.connect(g).connect(audioCtx.destination);
+      o.start(now + i * 0.09); o.stop(now + i * 0.09 + 0.5);
+    });
+  } catch { /* geen geluid mogelijk */ }
+}
+
+// ---------- ochtendquote ----------
+// Alleen uitspraken waarvan de bron bekend is krijgen een naam; de rest is zonder auteur.
+const QUOTES = [
+  ['Kleine stappen, elke dag. Dat is het hele geheim.'],
+  ['Je hoeft niet perfect te zijn, alleen consistent.'],
+  ['Discipline is doen wat moet, ook als je er geen zin in hebt.'],
+  ['Motivatie laat je beginnen. Gewoonte laat je doorgaan.'],
+  ['Vandaag is een goede dag om je doelen te halen.'],
+  ['Je lichaam bouw je in de keuken én in de gym.'],
+  ['Spieren groeien niet van wensen, maar van eiwit en geduld.'],
+  ['Eén slechte maaltijd maakt je niet dik. Eén goede maaltijd maakt je niet fit. Het gaat om het gemiddelde.'],
+  ['Wie elke dag een beetje beter wordt, is over een jaar onherkenbaar.'],
+  ['Niet zoeken naar de perfecte dag. Maak deze dag goed genoeg.'],
+  ['Progressie, geen perfectie.'],
+  ['Je concurreert alleen met wie je gisteren was.'],
+  ['Het moeilijkste stuk van de training is de deur uit gaan.'],
+  ['Rust is ook training. Slaap, eet, herhaal.'],
+  ['Elke kilo op de stang begint met een bord op tafel.'],
+  ['Tellen is weten. Weten is kunnen sturen.'],
+  ['Wat je meet, kun je verbeteren.'],
+  ['Geen zin? Begin met vijf minuten. Meestal blijf je.'],
+  ['Je toekomstige ik bedankt je voor wat je vandaag doet.'],
+  ['Trots zijn mag. Vandaag weer gaan ook.'],
+  ['Small daily wins add up to big results.'],
+  ['Consistency beats intensity.'],
+  ['Show up. Log it. Repeat.'],
+  ['Discipline is choosing what you want most over what you want now.'],
+  ['The best workout is the one you actually do.'],
+  ['Progress is progress, no matter how small.'],
+  ['Eat like you train: with purpose.'],
+  ['You don\'t have to be extreme, just consistent.'],
+  ['Every rep counts. So does every meal.'],
+  ['Your only competition is who you were yesterday.'],
+  ['Strong is built one day at a time.'],
+  ['Don\'t wish for it. Work for it.'],
+  ['Hit your protein, then hit the weights.'],
+  ['Fall down seven times, stand up eight.', 'Japans spreekwoord'],
+  ['Oefening baart kunst.', 'Spreekwoord'],
+  ['Aanhouder wint.', 'Spreekwoord'],
+  ['Al doende leert men.', 'Spreekwoord'],
+  ['Wie niet waagt, die niet wint.', 'Spreekwoord'],
+  ['Rome is ook niet in één dag gebouwd.', 'Spreekwoord'],
+  ['Elk nadeel heb z\'n voordeel.', 'Johan Cruijff'],
+  ['Je gaat het pas zien als je het doorhebt.', 'Johan Cruijff'],
+  ['You miss 100% of the shots you don\'t take.', 'Wayne Gretzky'],
+  ['I\'ve failed over and over and over again in my life. And that is why I succeed.', 'Michael Jordan'],
+  ['Hard work beats talent when talent doesn\'t work hard.', 'Tim Notke'],
+  ['No great thing is created suddenly.', 'Epictetus'],
+  ['A journey of a thousand miles begins with a single step.', 'Laozi'],
+  ['The only way of discovering the limits of the possible is to venture a little way past them into the impossible.', 'Arthur C. Clarke'],
+  ['We are what we repeatedly do. Excellence, then, is not an act, but a habit.', 'Will Durant'],
+  ['Mijn dieet gaat prima. Ik ben alleen nog niet begonnen.'],
+  ['Kip, rijst, broccoli. Kip, rijst, broccoli. Kip… je snapt het.'],
+  ['Eiwitshake: technisch gezien ook een toetje.'],
+  ['Calorieën in het weekend tellen ook. Helaas.'],
+  ['Spierpijn is gewoon je lichaam dat zegt: goed bezig.'],
+  ['Leg day overslaan is geen strategie.'],
+  ['Wie zijn kwark niet eert, is de gains niet weerd.'],
+  ['Ja, ook dat ene koekje telt. Log het maar.'],
+  ['Abs are made in the kitchen. Snacks too, unfortunately.'],
+  ['I run because the fridge chases me.'],
+  ['Protein first. Questions later.'],
+  ['My favourite exercise? A cross between a lunge and a crunch. I call it lunch.'],
+];
+function showQuoteIfNeeded() {
+  const t = today();
+  if (S.lastQuote === t || $('#quote')) return;
+  const recent = S.quoteHist || [];
+  const pool = QUOTES.map((q, i) => i).filter(i => !recent.includes(i));
+  const idx = pool[Math.floor(Math.random() * pool.length)] ?? 0;
+  S.lastQuote = t; S.quoteHist = [...recent, idx].slice(-40); save();
+  const [text, author] = QUOTES[idx], st = computeStreak();
+  const hour = new Date().getHours();
+  const greet = hour < 6 ? 'Goedenacht' : hour < 12 ? 'Goedemorgen' : hour < 18 ? 'Goedemiddag' : 'Goedenavond';
+  const streakLine = st.streak ? `🔥 Dag ${st.streak + (st.todayLogged ? 0 : 1)} op rij – houd vol!` : '🔥 Log vandaag iets en start je streak!';
+  const el = document.createElement('div');
+  el.id = 'quote'; el.className = 'quote-screen';
+  el.innerHTML = `<div class="q-inner"><p class="q-greet">${greet}</p><blockquote>“${esc(text)}”</blockquote>
+    ${author ? `<p class="q-author">— ${esc(author)}</p>` : ''}<p class="q-streak">${streakLine}</p><p class="q-tap">Tik om verder te gaan</p></div>`;
+  el.onclick = () => { el.classList.add('out'); setTimeout(() => { el.remove(); afterRender(); }, 300); };
+  document.body.appendChild(el);
+}
+
 // ---------- start ----------
+showQuoteIfNeeded();
 render();
 setTimeout(loadDb, 400);
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => { });
 // dag wisselt om middernacht terwijl de app open staat
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && tab === 'diary' && !sheetState && day !== today() && day === addDays(today(), -1)) { day = today(); render(); }
+  if (document.visibilityState !== 'visible') return;
+  if (tab === 'diary' && !sheetState && day !== today() && day === addDays(today(), -1)) day = today();
+  showQuoteIfNeeded(); // nieuwe dag terwijl de app openstond
+  render();
 });
