@@ -2,7 +2,8 @@
 /* NutriLog – calorie- & eiwittracker voor je telefoon.
    Alles wordt lokaal op het toestel bewaard (localStorage). Onbekende barcodes worden opgezocht in Open Food Facts. */
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
+const NEVO_SRC = 'NEVO-online versie 2025/9.0, RIVM, Bilthoven';
 
 // ---------- helpers ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -380,8 +381,10 @@ function loadDb() {
   return DB.loading;
 }
 function dbFood({ row, src }) {
-  const [id, name, brand, kcal, p, c, f, serv] = row;
-  return { code: src === 'nevo' ? 'n_' + id : id, name, brand, per100: { kcal, p, c, f, fib: 0, sug: 0, salt: 0 }, servingG: serv || null, source: src };
+  const [id, name, brand, kcal, p, c, f, serv, , fib = 0, sug = 0, ml = 0] = row;
+  const food = { code: src === 'nevo' ? 'n_' + id : id, name, brand, per100: { kcal, p, c, f, fib, sug, salt: 0 }, servingG: serv || null, source: src };
+  if (ml) food.unitLabel = 'ml';
+  return food;
 }
 function searchDb(q, limit = 40) {
   const words = normTxt(q).split(/\s+/).filter(Boolean);
@@ -617,7 +620,7 @@ function openPortion(food, entry = null) {
         <div class="live" id="live"></div>
         <div class="row">
           <label class="f"><span>Hoeveelheid</span><input id="amt" type="number" inputmode="decimal" step="any" min="0" value="${r1(def.amount)}"></label>
-          <label class="f"><span>Eenheid</span><select id="unit"><option value="g">gram</option>
+          <label class="f"><span>Eenheid</span><select id="unit"><option value="g">${f.unitLabel === 'ml' ? 'ml' : 'gram'}</option>
             ${hasServ ? `<option value="serving">portie (${r0(f.servingG)} g)</option>` : ''}</select></label>
         </div>
         <div class="chips" id="chips"></div>
@@ -626,6 +629,7 @@ function openPortion(food, entry = null) {
         ${entry ? '<div class="actions"><button class="danger" id="del">Verwijderen</button></div>' : ''}
         <details><summary>Alle voedingswaarden</summary><table class="nt" id="nt"></table></details>
       </div>
+      ${f.source === 'nevo' ? `<p class="muted" style="font-size:12px;margin:10px 0 0">Gebaseerd op gegevens van ${NEVO_SRC}.</p>` : ''}
       <button class="link" id="editFood">✎ Voedingswaarden van product aanpassen</button>
     </div>`);
   const unitEl = $('#unit'), amtEl = $('#amt');
@@ -633,7 +637,7 @@ function openPortion(food, entry = null) {
   const grams = () => gramsOf(f, unitEl.value, num(amtEl.value) || 0);
   const chips = () => {
     const vals = unitEl.value === 'serving' ? [0.5, 1, 1.5, 2, 3] : [25, 50, 100, 150, 200, 250];
-    $('#chips').innerHTML = vals.map(v => `<button data-v="${v}">${unitEl.value === 'serving' ? v + '×' : v + ' g'}</button>`).join('');
+    $('#chips').innerHTML = vals.map(v => `<button data-v="${v}">${unitEl.value === 'serving' ? v + '×' : v + (f.unitLabel === 'ml' ? ' ml' : ' g')}</button>`).join('');
   };
   const upd = () => {
     const g = grams(), n = nutrFor(f, g);
@@ -696,7 +700,8 @@ function readFoodForm(oldKey) {
   const old = oldKey ? S.foods[oldKey] : null;
   if (old && oldKey !== key) delete S.foods[oldKey];
   return {
-    ...(old || {}), code: key, name, brand: $('#fBrand').value.trim(), servingG: num($('#fServ').value),
+    ...(old || {}), source: 'custom', // aangepast = eigen product (niet meer de originele NEVO/OFF-waarden)
+    code: key, name, brand: $('#fBrand').value.trim(), servingG: num($('#fServ').value),
     per100: { kcal, p: num($('#fP').value) || 0, c: num($('#fC').value) || 0, f: num($('#fF').value) || 0,
       sug: num($('#fSug').value) || 0, fib: num($('#fFib').value) || 0, salt: num($('#fSalt').value) || 0 },
   };
@@ -873,7 +878,7 @@ function renderSettings() {
     const nevo = DB.list.filter(i => i.src === 'nevo').length;
     el.textContent = DB.list.length
       ? `${DB.byCode.size.toLocaleString('nl-NL')} producten met barcode (Open Food Facts${DB.built ? ', ' + DB.built.split('-').reverse().join('-') : ''})`
-        + (nevo ? ` + ${nevo.toLocaleString('nl-NL')} basisproducten (NEVO/RIVM)` : '') + '. Werkt offline.'
+        + (nevo ? ` + ${nevo.toLocaleString('nl-NL')} basisproducten. Basisproducten gebaseerd op gegevens van ${NEVO_SRC}` : '') + '. Werkt offline.'
       : 'Nog niet geladen – open de app één keer met internet.';
   });
   $('#sSave').onclick = () => {

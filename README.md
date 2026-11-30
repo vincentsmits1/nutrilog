@@ -33,6 +33,11 @@ GitHub Pages zet de nieuwe versie binnen 1-2 minuten online; de app haalt hem op
 - **Week**: gemiddelde kcal en eiwit, hoeveel dagen je je eiwitdoel haalde, water.
 - **Instellingen**: doelen voor kcal, eiwit, koolhydraten en vet (gram); calorieën berekenen; **Back-up maken**.
 
+## Productdatabase (offline)
+- `data/off.json` – Nederlandse en Belgische producten met barcode uit **Open Food Facts** (ODbL), gebouwd met `node tools/build-off.js`.
+- `data/nevo.json` – basisproducten, **gebaseerd op gegevens van NEVO-online versie 2025/9.0, RIVM, Bilthoven**. Waarden ongewijzigd overgenomen (alleen kcal, eiwit, koolhydraten, vet, vezels, suikers), gebouwd met `node tools/build-nevo.js` uit het RIVM-bestand in `nevo/` (niet in de repository). Producten die je in de app zelf aanpast worden eigen producten.
+- Nieuwe versie van een bestand? Verhoog `?v=` in `DB_FILES` in `app.js`, dan downloaden telefoons hem opnieuw.
+
 ## Lokaal testen op de PC
 ```
 python -m http.server 5176
