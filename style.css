@@ -100,7 +100,27 @@ label.f { display: block; margin-bottom: 10px; } label.f > span { display: block
 
 .meal h3 { font-size: 16px; display: flex; justify-content: space-between; align-items: baseline; }
 .meal h3 small { font-weight: 400; }
-.mealbtns { display: flex; gap: 14px; margin-top: 6px; }
+.mealbtns { display: flex; gap: 4px 14px; margin-top: 6px; flex-wrap: wrap; }
+
+/* vaste maaltijden */
+.memoji { font-size: 26px; width: 40px; text-align: center; flex: 0 0 auto; }
+li.subparts { display: block; cursor: default; padding: 4px 0 6px 50px; border-top: 0; }
+li.subparts:active { background: none; }
+.sp { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 3px 0; }
+.sp small { white-space: nowrap; }
+.newpick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+.newpick button { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 11px 6px; font-weight: 600; cursor: pointer; color: var(--muted); }
+.newpick button.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.emojis { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; margin: -2px 0 12px; }
+.emojis button { border: 1px solid transparent; background: none; font-size: 22px; padding: 4px 0; border-radius: 10px; cursor: pointer; }
+.emojis button.on { border-color: var(--accent); background: var(--accent-soft); }
+ul.parts li { cursor: default; gap: 6px; }
+ul.parts li:active { background: none; }
+.pamt { width: 70px; flex: 0 0 70px; padding: 8px; text-align: right; }
+.punit { font-size: 12px; color: var(--muted); width: 52px; flex: 0 0 52px; }
+.pdel { width: 34px; height: 34px; font-size: 16px; color: var(--muted); }
+li.part.off .grow b { text-decoration: line-through; color: var(--muted); }
+@media (max-width: 380px) { .emojis { grid-template-columns: repeat(7, 1fr); } }
 .link { background: none; border: 0; color: var(--accent); font-weight: 600; cursor: pointer; padding: 8px 0; }
 .link.muted { color: var(--muted); font-weight: 500; }
 

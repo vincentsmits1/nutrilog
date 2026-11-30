@@ -2,7 +2,7 @@
 /* NutriLog – calorie- & eiwittracker voor je telefoon.
    Alles wordt lokaal op het toestel bewaard (localStorage). Onbekende barcodes worden opgezocht in Open Food Facts. */
 
-const VERSION = '1.4.1';
+const VERSION = '1.5.0';
 const NEVO_SRC = 'NEVO-online versie 2025/9.0, RIVM, Bilthoven';
 
 // ---------- helpers ----------
@@ -34,7 +34,7 @@ const OFF_FIELDS = 'code,product_name,product_name_nl,brands,nutriments,serving_
 // ---------- opslag ----------
 const KEY = 'nutrilog.v1';
 const DEFAULTS = { settings: { kcal: 2600, p: 150, c: 300, f: 80, weight: 75, waterGoal: 2500, glass: 250, sound: true },
-  diary: {}, water: {}, foods: {} };
+  diary: {}, water: {}, foods: {}, meals: {} };
 // oude instellingen (eiwit per kg / vet-%) omzetten naar vaste grammen
 function migrateSettings(s = {}) {
   if (s.p == null && s.protPerKg != null) {
@@ -245,18 +245,19 @@ function renderDiary() {
       const canCopy = yesterday.some(e => e.meal === m);
       return `<section class="card meal">
         <h3>${label}<small>${r0(kc)} kcal · ${r0(pr)} g eiwit</small></h3>
-        ${list.length ? `<ul class="list">${list.map(e => `
+        ${list.length ? `<ul class="list">${list.map(e => e.kind === 'meal' ? mealEntryRow(e) : `
           <li data-entry="${e.id}"><div class="grow"><b>${esc(e.name)}</b>
             <small>${esc([e.brand, amountLabel(e)].filter(Boolean).join(' · '))}</small></div>
             <span class="kc">${r0(e.n?.kcal)}<small>${r0(e.n?.p)} g eiwit</small></span></li>`).join('')}</ul>` : ''}
         <div class="mealbtns"><button class="link" data-add="${m}">+ Toevoegen</button>
-          ${canCopy ? `<button class="link muted" data-copy="${m}">↺ Zelfde als gisteren</button>` : ''}</div>
+          ${canCopy ? `<button class="link muted" data-copy="${m}">↺ Zelfde als gisteren</button>` : ''}
+          ${list.length ? `<button class="link muted" data-savemeal="${m}">💾 Bewaar als maaltijd</button>` : ''}</div>
       </section>`;
     }).join('')}`;
 }
 
 view.addEventListener('click', e => {
-  const el = e.target.closest('[data-act],[data-add],[data-copy],[data-entry],[data-water],[data-food],[data-newfood],[data-wk]');
+  const el = e.target.closest('[data-act],[data-add],[data-copy],[data-entry],[data-water],[data-food],[data-newfood],[data-wk],[data-medit],[data-savemeal],[data-newmeal],[data-mealedit]');
   if (!el) return;
   const d = el.dataset;
   if (d.act === 'prev') { day = addDays(day, -1); render(); }
@@ -271,9 +272,17 @@ view.addEventListener('click', e => {
     if (!S.water[day]) delete S.water[day];
     save(); render();
   }
+  else if (d.medit) {
+    const entry = (S.diary[day] || []).find(x => x.id === d.medit);
+    if (entry) { sheetState = { meal: entry.meal, tab: 'quick' }; openMealAdd(entryAsMeal(entry), entry); }
+  }
+  else if (d.savemeal) saveMealFromDiary(d.savemeal);
+  else if (d.newmeal !== undefined) { sheetState = null; openMealEditor(null, { after: 'foods' }); }
+  else if (d.mealedit) { sheetState = null; openMealEditor(S.meals[d.mealedit], { after: 'foods' }); }
   else if (d.entry) {
     const entry = (S.diary[day] || []).find(x => x.id === d.entry);
     if (!entry) return;
+    if (entry.kind === 'meal') { expandedMeals.has(entry.id) ? expandedMeals.delete(entry.id) : expandedMeals.add(entry.id); return render(); }
     sheetState = { meal: entry.meal, tab: 'quick' };
     if (entry.unit === 'quick') openQuickEdit(entry);
     else openPortion(S.foods[entry.key] || { code: entry.key, name: entry.name, brand: entry.brand, per100: nutrFor({ per100: entry.n }, 10000 / entry.grams) }, entry);
@@ -329,6 +338,10 @@ const listSection = (title, foods, tag) => foods.length
   ? `<p class="sec-title">${title}</p><ul class="list">${foods.map(f => foodRow(f, tag)).join('')}</ul>` : '';
 function bindPick(root) {
   root.onclick = e => {
+    const mplus = e.target.closest('[data-mplus]');
+    if (mplus) { e.stopPropagation(); return quickAddMeal(S.meals[mplus.dataset.mplus], sheetState.meal); }
+    const mpick = e.target.closest('[data-mpick]');
+    if (mpick) return openMealAdd(S.meals[mpick.dataset.mpick]);
     const plus = e.target.closest('[data-plus]');
     if (plus) { e.stopPropagation(); return quickAdd(S.foods[plus.dataset.plus], sheetState.meal); }
     const li = e.target.closest('[data-pick]');
@@ -350,8 +363,9 @@ function bodyQuick() {
   freq.forEach(f => seen.add(f.code));
   const recent = all.filter(f => !seen.has(f.code) && f.lastUsed).sort((a, b) => b.lastUsed - a.lastUsed).slice(0, 15);
   const body = $('#addBody');
-  body.innerHTML = (favs.length + freq.length + recent.length)
-    ? listSection('★ Favorieten', favs) + listSection(`Vaak bij ${MEALS[sheetState.meal].toLowerCase()}`, freq) + listSection('Recent', recent)
+  const meals = sortedMeals(sheetState.meal);
+  body.innerHTML = (meals.length + favs.length + freq.length + recent.length)
+    ? mealSection(meals) + listSection('★ Favorieten', favs) + listSection(`Vaak bij ${MEALS[sheetState.meal].toLowerCase()}`, freq) + listSection('Recent', recent)
       + '<p class="muted" style="font-size:13px;margin-top:16px">Tik op <b>+</b> om direct toe te voegen met je vorige hoeveelheid.</p>'
     : `<p class="muted">Nog niets gelogd. Scan een barcode of zoek een product – daarna verschijnen je favorieten en vaak gegeten producten hier.</p>
        <button class="primary addbig" id="qs">📷 Barcode scannen</button>`;
@@ -429,7 +443,8 @@ function searchLocal(q) {
     $('#rLocal').innerHTML = `<p class="muted">Typ een product of merk. ${DB.ready ? `Je zoekt offline in ${DB.list.length.toLocaleString('nl-NL')} producten.` : 'Database wordt geladen…'}</p>`;
     return;
   }
-  $('#rLocal').innerHTML = listSection('Jouw producten', mine) + listSection('Database', db)
+  const meals = Object.values(S.meals || {}).filter(m => words.every(w => normTxt(m.name).includes(w)));
+  $('#rLocal').innerHTML = mealSection(meals) + listSection('Jouw producten', mine) + listSection('Database', db)
     + (!DB.ready ? '<p class="muted">Database wordt geladen…</p>' : '')
     + `<p class="muted" style="margin-top:14px">${mine.length + db.length ? 'Niet gevonden?' : 'Niets gevonden.'}
        <button class="link" id="onl">Zoek online</button> of <button class="link" id="mk">maak het zelf aan</button></p>`;
@@ -607,6 +622,7 @@ async function lookupBarcode(raw) {
 // ---------- portie ----------
 function openPortion(food, entry = null) {
   if (!food) return;
+  if (!entry && sheetState?.builder?.picking) return builderAddPart(food); // product kiezen voor een maaltijd
   const st = sheetState || (sheetState = { meal: entry?.meal || guessMeal(), tab: 'quick' });
   const known = S.foods[food.code];
   const f = known || food;
@@ -713,6 +729,7 @@ function readFoodForm(oldKey) {
 function bodyNew() {
   const st = sheetState;
   $('#addBody').innerHTML = `
+    <div class="newpick"><button class="on">🥫 Nieuw product</button><button id="toMeal">🍽 Nieuwe maaltijd</button></div>
     <div class="card"><h3 style="margin-bottom:10px">Nieuw product</h3>${foodForm({ code: st.prefillCode || '', name: st.prefillName || '' })}
       <button class="primary addbig" id="saveFood">Opslaan & verder</button></div>
     <div class="card"><h3 style="margin-bottom:10px">Snel calorieën toevoegen</h3>${quickForm({})}
@@ -720,6 +737,7 @@ function bodyNew() {
   st.prefillCode = st.prefillName = null;
   $('#saveFood').onclick = () => { const f = readFoodForm(null); if (f) { storeFood(f); save(); openPortion(S.foods[f.code]); } };
   $('#qAdd').onclick = () => saveQuick(null);
+  $('#toMeal').onclick = () => openMealEditor(null, { after: 'add' });
 }
 function openFoodEditor(food, { fromScan = false, entry = null } = {}) {
   const fromFoodsTab = !sheetState;
@@ -818,7 +836,15 @@ function renderFoods() {
   const words = foodFilter.toLowerCase().split(/\s+/).filter(Boolean);
   const all = Object.values(S.foods).sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || a.name.localeCompare(b.name, 'nl'));
   const list = all.filter(f => words.every(w => (f.name + ' ' + (f.brand || '') + ' ' + f.code).toLowerCase().includes(w)));
+  const meals = Object.values(S.meals || {}).sort((a, b) => a.name.localeCompare(b.name, 'nl'));
   view.innerHTML = `
+    <section class="card"><div class="row" style="justify-content:space-between"><h3 style="flex:1">🍽 Mijn maaltijden</h3>
+      <button class="ghost" data-newmeal style="flex:0 0 auto">+ Nieuwe maaltijd</button></div>
+      ${meals.length ? `<ul class="list">${meals.map(m => { const n = mealNutr(m); return `
+        <li data-mealedit="${m.id}"><span class="memoji">${m.emoji}</span><div class="grow"><b>${esc(m.name)}</b>
+        <small>${mealSub(m)}${m.useCount ? ' · ' + m.useCount + '× gelogd' : ''}</small></div>
+        <span class="kc">${r0(n.kcal)}<small>${r0(n.p)} g eiwit</small></span></li>`; }).join('')}</ul>`
+        : '<p class="muted" style="margin:6px 0 0">Nog geen maaltijden. Maak er een aan, of tik in je dagboek op “💾 Bewaar als maaltijd”.</p>'}</section>
     <section class="card"><h3>Jouw producten</h3>
       <p class="muted" style="margin:4px 0 0">${all.length} product(en). Alles wat je scant of aanmaakt staat hier en werkt ook offline.</p></section>
     <div class="row" style="margin-bottom:12px"><input id="ff" type="search" placeholder="Filter op naam, merk of barcode" value="${esc(foodFilter)}">
@@ -921,6 +947,307 @@ function renderSettings() {
     } catch { toast('Ongeldig back-upbestand'); }
     e.target.value = '';
   };
+}
+
+// ---------- vaste maaltijden ----------
+// Maaltijd: { id, name, emoji, kind: 'compose' | 'totals', parts: [{ food, unit, amount }], n (bij 'totals': waarden voor 1×) }
+// Dagboekregel: { kind: 'meal', mealId, emoji, name, mtype, base, mult, parts, n } – een kopie, dus later wijzigen raakt oude dagen niet.
+const MEAL_EMOJI = ['🥪', '🍳', '🥣', '🥤', '🍝', '🍚', '🥗', '🍕', '🌯', '🍔', '🍗', '🥩', '🐟', '🍜', '🥞', '🍌', '🍫', '🥛', '☕', '🍽'];
+const expandedMeals = new Set();
+const partFood = f => ({ code: f.code, name: f.name, brand: f.brand || '', per100: { ...emptyN(), ...f.per100 }, servingG: f.servingG || null,
+  ...(f.unitLabel ? { unitLabel: f.unitLabel } : {}), ...(f.fixed ? { fixed: 1 } : {}) });
+const partNutr = (p, mult = 1) => nutrFor(p.food, gramsOf(p.food, p.unit, num(p.amount) || 0) * mult);
+function sumN(list) { const t = emptyN(); for (const n of list) for (const k in t) t[k] = r1(t[k] + (n[k] || 0)); return t; }
+function mealNutr(m, mult = 1, parts = m.parts) {
+  if (m.kind === 'totals') { const n = emptyN(); for (const k in n) n[k] = r1((m.n?.[k] || 0) * mult); return n; }
+  return sumN((parts || []).filter(p => !p.off).map(p => partNutr(p, mult)));
+}
+const partLabel = p => p.food.fixed ? `${r1(p.amount)}×`
+  : p.unit === 'serving' ? `${r1(p.amount)}× portie (${r0(p.amount * p.food.servingG)} ${p.food.unitLabel || 'g'})` : `${r1(p.amount)} ${p.food.unitLabel || 'g'}`;
+const mealSub = m => m.kind === 'totals' ? 'vaste waarden' : `${m.parts.length} onderde${m.parts.length === 1 ? 'el' : 'len'}`;
+const entryAsMeal = e => ({ id: e.mealId, name: e.name, emoji: e.emoji, kind: e.mtype, n: e.base, parts: e.parts || [] });
+
+function sortedMeals(slot) {
+  const cnt = {};
+  for (const [d, list] of Object.entries(S.diary)) if (d >= addDays(today(), -60))
+    for (const e of list) if (e.kind === 'meal' && e.meal === slot) cnt[e.mealId] = (cnt[e.mealId] || 0) + 1;
+  return Object.values(S.meals || {}).sort((a, b) => (cnt[b.id] || 0) - (cnt[a.id] || 0) || (b.useCount || 0) - (a.useCount || 0) || a.name.localeCompare(b.name, 'nl'));
+}
+function mealSection(meals) {
+  if (!meals.length) return '';
+  return `<p class="sec-title">🍽 Mijn maaltijden</p><ul class="list">${meals.map(m => { const n = mealNutr(m); return `
+    <li data-mpick="${m.id}"><span class="memoji">${m.emoji}</span><div class="grow"><b>${esc(m.name)}</b><small>${mealSub(m)}</small></div>
+    <span class="kc">${r0(n.kcal)}<small>${r0(n.p)} g eiwit</small></span>
+    <button class="plus" data-mplus="${m.id}" aria-label="Direct toevoegen">+</button></li>`; }).join('')}</ul>`;
+}
+function mealEntryRow(e) {
+  const open = expandedMeals.has(e.id);
+  const sub = `${r1(e.mult)}×` + (e.mtype === 'compose' ? ` · ${e.parts.length} onderde${e.parts.length === 1 ? 'el' : 'len'}` : '');
+  return `<li data-entry="${e.id}" class="mealrow"><span class="memoji">${e.emoji || '🍽'}</span><div class="grow"><b>${esc(e.name)}</b>
+      <small>${sub} ${open ? '▾' : '▸'}</small></div><span class="kc">${r0(e.n?.kcal)}<small>${r0(e.n?.p)} g eiwit</small></span></li>
+    ${open ? `<li class="subparts"><div>${e.mtype === 'compose' ? e.parts.map(p => { const n = partNutr(p, e.mult); return `
+      <div class="sp"><span>${esc(p.food.name)} <small>${partLabel({ ...p, amount: (num(p.amount) || 0) * e.mult })}</small></span><small>${r0(n.kcal)} kcal · ${r0(n.p)} g</small></div>`; }).join('')
+      : `<div class="sp"><span>Vaste waarden × ${r1(e.mult)}</span><small>${r0(e.n.c)} g koolh · ${r0(e.n.f)} g vet</small></div>`}
+      <button class="link" data-medit="${e.id}">✎ Aanpassen</button></div></li>` : ''}`;
+}
+function mealEntryData(m, mult, parts) {
+  const ps = m.kind === 'compose' ? parts.filter(p => !p.off).map(p => ({ food: p.food, unit: p.unit, amount: num(p.amount) || 0 })) : [];
+  return { kind: 'meal', mealId: m.id, emoji: m.emoji, name: m.name, brand: '', mtype: m.kind, base: m.kind === 'totals' ? m.n : null,
+    mult, parts: ps, n: m.kind === 'totals' ? mealNutr(m, mult) : mealNutr({ kind: 'compose', parts: ps }, mult) };
+}
+function addMealEntry(m, { meal, mult = 1, parts = m.parts }) {
+  const e = { id: uid(), meal, ...mealEntryData(m, mult, parts) };
+  (S.diary[day] ||= []).push(e);
+  const sm = S.meals[m.id]; if (sm) { sm.useCount = (sm.useCount || 0) + 1; sm.lastUsed = Date.now(); }
+  save();
+  return e;
+}
+function quickAddMeal(m, meal) {
+  if (!m) return;
+  const e = addMealEntry(m, { meal });
+  closeAll(); if (tab !== 'diary') setTab('diary'); else render();
+  toast(`✓ ${m.emoji} ${m.name} · ${r0(e.n.kcal)} kcal · ${r0(e.n.p)} g eiwit`, { label: 'Ongedaan', fn: () => { removeEntry(e.id); render(); } });
+}
+
+// Toevoegen/aanpassen: hoeveelheid (×) en per onderdeel, alleen voor deze keer
+function openMealAdd(m, entry = null) {
+  if (!m) return;
+  const st = sheetState || (sheetState = { meal: entry?.meal || guessMeal(), tab: 'quick' });
+  const parts = structuredClone(m.parts || []);
+  let mult = entry ? entry.mult : 1;
+  const saved = S.meals[m.id];
+  openSheet(`
+    <div class="sheet-head">${entry ? '<button class="icon" data-close aria-label="Sluiten">✕</button>' : '<button class="icon" id="back" aria-label="Terug">←</button>'}
+      <h2>${m.emoji} ${esc(m.name)}</h2></div>
+    <div class="sheet-body"><div class="card">
+      <div class="live" id="mlive"></div>
+      <label class="f"><span>Hoeveelheid (× de maaltijd)</span><input id="mMult" type="number" inputmode="decimal" step="any" min="0" value="${mult}"></label>
+      <div class="chips" id="mChips">${[0.5, 1, 1.5, 2, 3].map(v => `<button data-v="${v}">${v}×</button>`).join('')}</div>
+      ${m.kind === 'compose' ? `<p class="sec-title" style="margin:4px 0 0">Onderdelen <small>(aanpassen geldt alleen voor deze keer)</small></p>
+        <ul class="list parts" id="mParts">${parts.map((p, i) => partEditRow(p, i)).join('')}</ul>` : ''}
+      <label class="f" style="margin-top:12px"><span>Maaltijd</span>${mealSelect('mMeal', entry?.meal || st.meal)}</label>
+      <button class="primary addbig" id="mOk">${entry ? 'Opslaan' : 'Toevoegen'}</button>
+      ${entry ? '<div class="actions"><button class="danger" id="mDel">Verwijderen</button></div>' : ''}
+    </div>
+    ${saved ? `<div class="row" style="justify-content:flex-start;gap:18px"><button class="link" id="mEdit" style="flex:0 0 auto">✎ Vaste maaltijd bewerken</button>
+      <button class="link" id="mShare" style="flex:0 0 auto">↗ Delen</button></div>` : ''}</div>`);
+  const upd = () => {
+    mult = num($('#mMult').value) || 0;
+    const n = mealNutr(m, mult, parts);
+    $('#mlive').innerHTML = `<div class="kcal"><b>${r0(n.kcal)}</b><small>kcal</small></div><div class="p"><b>${r1(n.p)}</b><small>eiwit g</small></div>
+      <div><b>${r1(n.c)}</b><small>koolh. g</small></div><div><b>${r1(n.f)}</b><small>vet g</small></div>`;
+    parts.forEach((p, i) => { const el = $(`#pk${i}`); if (el) el.textContent = p.off ? 'weggelaten' : `${r0(partNutr(p, mult).kcal)} kcal`; });
+  };
+  bindPartRows($('#mParts'), parts, upd, () => { $('#mParts').innerHTML = parts.map((p, i) => partEditRow(p, i)).join(''); upd(); });
+  $('#mMult').oninput = upd;
+  $('#mChips').onclick = e => { const b = e.target.closest('[data-v]'); if (b) { $('#mMult').value = b.dataset.v; upd(); } };
+  upd();
+  const back = $('#back'); if (back) back.onclick = () => renderAdd();
+  const ed = $('#mEdit'); if (ed) ed.onclick = () => openMealEditor(S.meals[m.id], { after: entry ? 'close' : 'mealAdd' });
+  const sh = $('#mShare'); if (sh) sh.onclick = () => shareMeal(S.meals[m.id]);
+  if (entry) $('#mDel').onclick = () => {
+    const copy = structuredClone(entry), d = day;
+    removeEntry(entry.id); closeAll(); render();
+    toast('Verwijderd', { label: 'Ongedaan', fn: () => { (S.diary[d] ||= []).push(copy); save(); render(); } });
+  };
+  $('#mOk').onclick = () => {
+    if (!(mult > 0)) return toast('Vul een hoeveelheid in');
+    if (m.kind === 'compose' && !parts.some(p => !p.off)) return toast('Laat minstens één onderdeel staan');
+    const meal = $('#mMeal').value;
+    if (entry) {
+      Object.assign(entry, mealEntryData(m, mult, parts), { meal });
+      save(); closeAll(); render(); toast('Opgeslagen');
+    } else {
+      const e = addMealEntry(m, { meal, mult, parts });
+      closeAll(); if (tab !== 'diary') setTab('diary'); else render();
+      toast(`✓ ${m.emoji} ${m.name} · ${r0(e.n.kcal)} kcal · ${r0(e.n.p)} g eiwit`, { label: 'Ongedaan', fn: () => { removeEntry(e.id); render(); } });
+    }
+  };
+}
+function partEditRow(p, i) {
+  const unit = p.food.fixed ? '×' : p.unit === 'serving' ? `× portie` : (p.food.unitLabel || 'g');
+  return `<li class="part ${p.off ? 'off' : ''}"><div class="grow"><b>${esc(p.food.name)}</b><small id="pk${i}"></small></div>
+    <input class="pamt" data-i="${i}" type="number" inputmode="decimal" step="any" min="0" value="${r1(p.amount)}" ${p.off ? 'disabled' : ''}>
+    <span class="punit">${unit}</span><button class="icon pdel" data-i="${i}" aria-label="${p.off ? 'Terugzetten' : 'Weglaten'}">${p.off ? '↺' : '✕'}</button></li>`;
+}
+function bindPartRows(ul, parts, onChange, onToggle, removeForGood = false) {
+  if (!ul) return;
+  ul.oninput = e => { const inp = e.target.closest('.pamt'); if (inp) { parts[inp.dataset.i].amount = num(inp.value) || 0; onChange(); } };
+  ul.onclick = e => {
+    const b = e.target.closest('.pdel'); if (!b) return;
+    if (removeForGood) parts.splice(Number(b.dataset.i), 1); else parts[b.dataset.i].off = !parts[b.dataset.i].off;
+    onToggle();
+  };
+}
+
+// Maaltijd aanmaken/bewerken
+function openMealEditor(meal, { after = 'add', parts = null } = {}) {
+  if (!sheetState) sheetState = { meal: guessMeal(), tab: 'quick' };
+  sheetState.builder = meal ? { ...structuredClone(meal), isNew: false, after }
+    : { id: 'm_' + uid(), name: parts ? `Mijn ${MEALS[sheetState.meal].toLowerCase()}` : '', emoji: MEAL_EMOJI[0], kind: 'compose',
+        parts: parts || [], n: { ...emptyN() }, isNew: true, after };
+  renderBuilder();
+}
+function renderBuilder() {
+  const b = sheetState.builder;
+  b.picking = false;
+  const inp = (id, label, val) => `<label class="f"><span>${label}</span><input id="${id}" inputmode="decimal" value="${val ?? ''}"></label>`;
+  openSheet(`
+    <div class="sheet-head"><button class="icon" id="bBack" aria-label="Terug">${b.after === 'add' ? '←' : '✕'}</button>
+      <h2>${b.isNew ? 'Nieuwe maaltijd' : 'Maaltijd bewerken'}</h2></div>
+    <div class="sheet-body"><div class="card">
+      <label class="f"><span>Naam</span><input id="bName" value="${esc(b.name)}" placeholder="bv. Boterham met kaas"></label>
+      <div class="emojis" id="bEmoji">${MEAL_EMOJI.map(x => `<button data-e="${x}" class="${x === b.emoji ? 'on' : ''}">${x}</button>`).join('')}</div>
+      <div class="newpick" id="bKind"><button data-k="compose" class="${b.kind === 'compose' ? 'on' : ''}">🧩 Samenstellen</button>
+        <button data-k="totals" class="${b.kind === 'totals' ? 'on' : ''}">✍️ Totalen invullen</button></div>
+      ${b.kind === 'compose' ? `
+        <ul class="list parts" id="bParts">${b.parts.map((p, i) => partEditRow(p, i)).join('')}</ul>
+        ${b.parts.length ? '' : '<p class="muted">Nog geen onderdelen. Voeg producten toe met hun normale hoeveelheid.</p>'}
+        <button class="ghost addbig" id="bAdd" style="margin-top:8px">+ Product toevoegen</button>
+        <div class="live" id="blive" style="margin-top:12px"></div>`
+      : `<p class="muted" style="margin:0 0 8px">Waarden voor de hele maaltijd (1×):</p>
+        <div class="grid2">${inp('tK', 'kcal *', b.n.kcal || '')}${inp('tP', 'Eiwit g', b.n.p || '')}${inp('tC', 'Koolh. g', b.n.c || '')}${inp('tF', 'Vet g', b.n.f || '')}</div>`}
+      <button class="primary addbig" id="bSave">Opslaan</button>
+      ${b.isNew ? '' : '<div class="actions"><button class="danger" id="bDel">Verwijderen</button><button class="ghost" id="bShare">↗ Delen</button></div>'}
+    </div></div>`);
+  const readInputs = () => {
+    b.name = $('#bName').value;
+    if (b.kind === 'totals') b.n = { ...emptyN(), kcal: num($('#tK').value), p: num($('#tP').value) || 0, c: num($('#tC').value) || 0, f: num($('#tF').value) || 0 };
+  };
+  const upd = () => {
+    const el = $('#blive'); if (!el) return;
+    const n = mealNutr({ kind: 'compose', parts: b.parts });
+    el.innerHTML = `<div class="kcal"><b>${r0(n.kcal)}</b><small>kcal</small></div><div class="p"><b>${r1(n.p)}</b><small>eiwit g</small></div>
+      <div><b>${r1(n.c)}</b><small>koolh. g</small></div><div><b>${r1(n.f)}</b><small>vet g</small></div>`;
+    b.parts.forEach((p, i) => { const s = $(`#pk${i}`); if (s) s.textContent = `${r0(partNutr(p).kcal)} kcal · ${r1(partNutr(p).p)} g eiwit`; });
+  };
+  bindPartRows($('#bParts'), b.parts, upd, () => { readInputs(); renderBuilder(); }, true);
+  upd();
+  $('#bName').oninput = () => { b.name = $('#bName').value; };
+  $('#bEmoji').onclick = e => { const x = e.target.closest('[data-e]'); if (!x) return; b.emoji = x.dataset.e; $('#bEmoji').querySelectorAll('button').forEach(q => q.classList.toggle('on', q === x)); };
+  $('#bKind').onclick = e => { const x = e.target.closest('[data-k]'); if (!x || x.dataset.k === b.kind) return; readInputs(); b.kind = x.dataset.k; renderBuilder(); };
+  const add = $('#bAdd'); if (add) add.onclick = () => { readInputs(); renderPicker(); };
+  $('#bBack').onclick = () => builderDone(false);
+  $('#bSave').onclick = () => {
+    readInputs();
+    const name = b.name.trim();
+    if (!name) return toast('Geef de maaltijd een naam');
+    if (b.kind === 'compose' && !b.parts.length) return toast('Voeg minstens één product toe');
+    if (b.kind === 'totals' && b.n.kcal == null) return toast('Vul de calorieën in');
+    const old = S.meals[b.id] || {};
+    S.meals[b.id] = { id: b.id, name, emoji: b.emoji, kind: b.kind,
+      parts: b.kind === 'compose' ? b.parts.map(p => ({ food: p.food, unit: p.unit, amount: num(p.amount) || 0 })) : [],
+      n: b.kind === 'totals' ? b.n : null, useCount: old.useCount || 0, lastUsed: old.lastUsed || 0, created: old.created || Date.now() };
+    save(); toast(`${b.emoji} ${name} opgeslagen`);
+    builderDone(true);
+  };
+  const del = $('#bDel');
+  if (del) del.onclick = () => {
+    if (!confirm(`"${b.name}" verwijderen uit je maaltijden? (Je dagboek blijft intact.)`)) return;
+    delete S.meals[b.id]; save(); toast('Maaltijd verwijderd');
+    sheetState.builder.after = sheetState.builder.after === 'mealAdd' ? 'add' : sheetState.builder.after;
+    builderDone(false);
+  };
+  const sh = $('#bShare'); if (sh) sh.onclick = () => shareMeal(S.meals[b.id]);
+}
+function builderDone(saved) {
+  const b = sheetState.builder; sheetState.builder = null;
+  if (b.after === 'add') { sheetState.tab = 'quick'; renderAdd(); }
+  else if (b.after === 'mealAdd' && S.meals[b.id]) openMealAdd(S.meals[b.id]);
+  else { closeAll(); render(); if (saved && b.after === 'diary') toast('Opgeslagen – staat nu bovenaan bij ⚡ Snel'); }
+}
+// product kiezen voor de maaltijd (zoeken of scannen); openPortion stuurt de keuze naar builderAddPart
+function renderPicker() {
+  const b = sheetState.builder; b.picking = true;
+  openSheet(`<div class="sheet-head"><button class="icon" id="pBack" aria-label="Terug">←</button><h2>Product toevoegen</h2>
+      <button class="icon" id="pScan" aria-label="Scannen">📷</button></div>
+    <div class="sheet-body"><input id="pq" type="search" placeholder="Zoek product of merk…" autocomplete="off"><div id="pRes"></div></div>`);
+  sheetState.builder.picking = true;
+  const res = $('#pRes');
+  bindPick(res);
+  const show = q => {
+    const words = normTxt(q).split(/\s+/).filter(Boolean);
+    const mine = Object.values(S.foods).filter(f => !words.length || words.every(w => normTxt(f.name + ' ' + (f.brand || '')).includes(w)))
+      .sort((a, b2) => (b2.useCount || 0) - (a.useCount || 0)).slice(0, words.length ? 30 : 20);
+    const seen = new Set(mine.map(f => f.code));
+    const db = words.length ? searchDb(q).filter(f => !seen.has(f.code)) : [];
+    res.innerHTML = (listSection(words.length ? 'Jouw producten' : 'Vaak gebruikt', mine.map(f => ({ ...f })), '') + listSection('Database', db))
+      .replace(/<button class="plus"[^>]*>\+<\/button>/g, '') || '<p class="muted">Niets gevonden. Scan de barcode met 📷.</p>';
+  };
+  let t; $('#pq').oninput = e => { clearTimeout(t); t = setTimeout(() => show(e.target.value), 120); };
+  show('');
+  $('#pBack').onclick = () => renderBuilder();
+  $('#pScan').onclick = openScanner;
+  setTimeout(() => $('#pq')?.focus(), 50);
+}
+function builderAddPart(food) {
+  const b = sheetState.builder;
+  const f = S.foods[food.code] || food;
+  b.parts.push({ food: partFood(f), ...defaultPortion(f) });
+  toast(`+ ${f.name}`);
+  renderBuilder();
+}
+// "Bewaar als maaltijd" vanuit het dagboek
+function saveMealFromDiary(slot) {
+  const list = (S.diary[day] || []).filter(e => e.meal === slot);
+  const parts = [];
+  for (const e of list) {
+    if (e.kind === 'meal' && e.mtype === 'compose') e.parts.forEach(p => parts.push({ food: p.food, unit: p.unit, amount: r1((num(p.amount) || 0) * e.mult) }));
+    else if (e.kind === 'meal') parts.push({ food: { code: 'q_' + uid(), name: e.name, brand: '', per100: { ...emptyN(), ...e.base }, servingG: 100, fixed: 1 }, unit: 'serving', amount: e.mult });
+    else if (e.unit === 'quick') parts.push({ food: { code: 'q_' + uid(), name: e.name, brand: '', per100: { ...emptyN(), ...e.n }, servingG: 100, fixed: 1 }, unit: 'serving', amount: 1 });
+    else {
+      const f = S.foods[e.key] ? partFood(S.foods[e.key]) : { code: e.key, name: e.name, brand: e.brand, per100: nutrFor({ per100: e.n }, 10000 / e.grams), servingG: null };
+      parts.push(e.unit === 'serving' && f.servingG ? { food: f, unit: 'serving', amount: e.amount } : { food: f, unit: 'g', amount: r1(e.grams) });
+    }
+  }
+  sheetState = { meal: slot, tab: 'quick' };
+  openMealEditor(null, { after: 'diary', parts });
+}
+
+// Delen via link (de gegevens zitten in de link zelf, achter het #-teken – gaan niet naar een server)
+function mealShareUrl(m) {
+  const data = { v: 1, name: m.name, emoji: m.emoji, kind: m.kind, n: m.kind === 'totals' ? m.n : undefined,
+    parts: m.kind === 'compose' ? m.parts.map(p => ({ f: [p.food.name, p.food.brand || '', p.food.per100.kcal, p.food.per100.p, p.food.per100.c, p.food.per100.f,
+      p.food.per100.fib || 0, p.food.per100.sug || 0, p.food.servingG || 0, p.food.fixed ? 1 : 0, p.food.code || ''], u: p.unit === 'serving' ? 1 : 0, a: p.amount })) : undefined };
+  const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(data)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return location.origin + location.pathname + '#m=' + b64;
+}
+async function shareMeal(m) {
+  if (!m) return;
+  const url = mealShareUrl(m), text = `${m.emoji} ${m.name} – voeg deze maaltijd toe aan je NutriLog:`;
+  try { if (navigator.share) { await navigator.share({ title: 'NutriLog-maaltijd', text, url }); return; } }
+  catch (e) { if (e?.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(`${text} ${url}`); toast('Link gekopieerd – plak hem in WhatsApp'); }
+  catch { prompt('Kopieer deze link:', url); }
+}
+function checkImport() {
+  const mt = location.hash.match(/^#m=([\w-]+)/);
+  if (!mt) return;
+  history.replaceState(null, '', location.pathname);
+  let m;
+  try {
+    const d = JSON.parse(decodeURIComponent(escape(atob(mt[1].replace(/-/g, '+').replace(/_/g, '/')))));
+    const s = v => String(v ?? '').slice(0, 90), n = v => Math.max(0, Math.min(5000, num(v) || 0));
+    m = { id: 'm_' + uid(), name: s(d.name) || 'Gedeelde maaltijd', emoji: MEAL_EMOJI.includes(d.emoji) ? d.emoji : '🍽', kind: d.kind === 'totals' ? 'totals' : 'compose',
+      parts: [], n: null, useCount: 0, lastUsed: 0, created: Date.now() };
+    if (m.kind === 'totals') m.n = { ...emptyN(), kcal: n(d.n?.kcal), p: n(d.n?.p), c: n(d.n?.c), f: n(d.n?.f) };
+    else m.parts = (d.parts || []).slice(0, 40).map(p => {
+      const f = p.f || [];
+      return { food: { code: s(f[10]) || 'i_' + uid(), name: s(f[0]), brand: s(f[1]), per100: { ...emptyN(), kcal: n(f[2]), p: n(f[3]), c: n(f[4]), f: n(f[5]), fib: n(f[6]), sug: n(f[7]) },
+        servingG: n(f[8]) || null, ...(f[9] ? { fixed: 1 } : {}) }, unit: p.u ? 'serving' : 'g', amount: n(p.a) };
+    }).filter(p => p.food.name);
+    if (m.kind === 'compose' && !m.parts.length) throw 0;
+  } catch { return toast('Deze maaltijdlink is ongeldig'); }
+  const tot = mealNutr(m);
+  sheetState = { meal: guessMeal(), tab: 'quick' };
+  openSheet(`<div class="sheet-head"><button class="icon" data-close aria-label="Sluiten">✕</button><h2>Maaltijd ontvangen</h2></div>
+    <div class="sheet-body"><div class="card">
+      <div class="prod"><span style="font-size:44px">${m.emoji}</span><div><h3>${esc(m.name)}</h3><small>${mealSub(m)}</small></div></div>
+      <div class="live"><div class="kcal"><b>${r0(tot.kcal)}</b><small>kcal</small></div><div class="p"><b>${r1(tot.p)}</b><small>eiwit g</small></div>
+        <div><b>${r1(tot.c)}</b><small>koolh. g</small></div><div><b>${r1(tot.f)}</b><small>vet g</small></div></div>
+      ${m.parts.length ? `<ul class="list">${m.parts.map(p => `<li><div class="grow"><b>${esc(p.food.name)}</b><small>${partLabel(p)}</small></div></li>`).join('')}</ul>` : ''}
+      <button class="primary addbig" id="impOk" style="margin-top:12px">Opslaan in mijn maaltijden</button></div></div>`);
+  $('#impOk').onclick = () => { S.meals[m.id] = m; save(); closeAll(); render(); toast(`${m.emoji} ${m.name} toegevoegd – staat bij ⚡ Snel`); };
 }
 
 // ---------- streak ----------
@@ -1122,6 +1449,8 @@ function showQuoteIfNeeded() {
 // ---------- start ----------
 showQuoteIfNeeded();
 render();
+checkImport();
+addEventListener('hashchange', checkImport);
 setTimeout(loadDb, 400);
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => { });
 // dag wisselt om middernacht terwijl de app open staat
