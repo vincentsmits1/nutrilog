@@ -2,7 +2,7 @@
 /* NutriLog – calorie- & eiwittracker voor je telefoon.
    Alles wordt lokaal op het toestel bewaard (localStorage). Onbekende barcodes worden opgezocht in Open Food Facts. */
 
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 const NEVO_SRC = 'NEVO-online versie 2025/9.0, RIVM, Bilthoven';
 
 // ---------- helpers ----------
@@ -1570,10 +1570,16 @@ function playChime() {
 
 // ---------- eenmalige update-melding ----------
 // Verander NEWS_ID bij een nieuwe update met nieuws; iedereen ziet het dan één keer.
-const NEWS_ID = '1.5';
-const NEWS = [['🍽', 'Vaste maaltijden'], ['🔥', 'Streak & feestjes'], ['💬', 'Quote van de dag'], ['🔍', 'Offline zoeken in 146.000+ producten'], ['🥫', 'Vernieuwd Producten-tabblad']];
+// Per update een lijst kopjes; iedereen ziet alleen wat nieuw is sinds de laatste keer.
+const NEWS_LOG = [
+  ['1.5', [['🍽', 'Vaste maaltijden'], ['🔥', 'Streak & feestjes'], ['💬', 'Quote van de dag'], ['🔍', 'Offline zoeken in 146.000+ producten'], ['🥫', 'Vernieuwd Producten-tabblad']]],
+  ['1.6', [['🌍', 'Milieudashboard: jouw CO₂ vs gemiddeld'], ['📊', 'Week heet nu Overzicht']]],
+];
+const NEWS_ID = NEWS_LOG.at(-1)[0];
+const newsSince = seen => NEWS_LOG.filter(([id]) => !seen || id.localeCompare(seen, undefined, { numeric: true }) > 0).flatMap(([, items]) => items);
 function showNewsIfNeeded() {
   if (S.seenNews === NEWS_ID) return false;
+  const NEWS = newsSince(S.seenNews);
   const fresh = !Object.keys(S.diary).length && !Object.keys(S.foods).length;
   S.seenNews = NEWS_ID; save();
   if (fresh) return false; // nieuwe gebruikers hoeven geen 'wat is er nieuw'
