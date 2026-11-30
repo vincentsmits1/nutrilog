@@ -34,6 +34,16 @@ canvas.confetti { position: fixed; inset: 0; width: 100vw; height: 100vh; pointe
 .celebrate b { display: block; font-size: 19px; margin-top: 4px; }
 .celebrate small { display: block; margin-top: 2px; }
 
+/* eenmalige update-melding */
+.news { position: fixed; inset: 0; z-index: 85; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; padding: 24px; animation: qin .3s ease; }
+.news.out { opacity: 0; transition: opacity .25s; }
+.news-card { background: var(--card); color: var(--text); border-radius: 22px; padding: 22px 20px 18px; width: 100%; max-width: 360px; border: 1px solid var(--line); box-shadow: 0 20px 50px rgba(0,0,0,.4); }
+.news-card h2 { font-size: 20px; text-align: center; margin-bottom: 14px; }
+.news-card ul { list-style: none; margin: 0 0 18px; padding: 0; }
+.news-card li { display: flex; align-items: center; gap: 12px; padding: 9px 4px; font-weight: 600; font-size: 16px; border-top: 1px solid var(--line); }
+.news-card li:first-child { border-top: 0; }
+.news-card li span { font-size: 24px; width: 32px; text-align: center; }
+
 /* ochtendquote */
 .quote-screen { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 32px 28px;
   background: radial-gradient(900px 600px at 20% 0%, #22c55e 0%, transparent 60%), radial-gradient(700px 600px at 100% 100%, #0e7490 0%, transparent 55%), #0b1410;

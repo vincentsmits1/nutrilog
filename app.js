@@ -2,7 +2,7 @@
 /* NutriLog – calorie- & eiwittracker voor je telefoon.
    Alles wordt lokaal op het toestel bewaard (localStorage). Onbekende barcodes worden opgezocht in Open Food Facts. */
 
-const VERSION = '1.5.1';
+const VERSION = '1.5.2';
 const NEVO_SRC = 'NEVO-online versie 2025/9.0, RIVM, Bilthoven';
 
 // ---------- helpers ----------
@@ -1289,7 +1289,8 @@ let celebQueue = [], celebBusy = false;
 function afterRender() {
   const st = computeStreak();
   updateStreakUI(st);
-  if ($('#quote')) return; // eerst de ochtendquote wegtikken
+  if ($('#quote') || $('#news')) return; // eerst de ochtendquote / het nieuws wegtikken
+  if (showNewsIfNeeded()) return;
   S.cel ||= { ms: MILESTONES.filter(m => m <= st.streak).pop() || 0, fz: st.used.slice() }; // eerste keer: niets met terugwerkende kracht vieren
   const t = today(), c = S.cel, done = (c[t] ||= {});
   let changed = false;
@@ -1371,6 +1372,27 @@ function playChime() {
       o.start(now + i * 0.09); o.stop(now + i * 0.09 + 0.5);
     });
   } catch { /* geen geluid mogelijk */ }
+}
+
+// ---------- eenmalige update-melding ----------
+// Verander NEWS_ID bij een nieuwe update met nieuws; iedereen ziet het dan één keer.
+const NEWS_ID = '1.5';
+const NEWS = [['🍽', 'Vaste maaltijden'], ['🔥', 'Streak & feestjes'], ['💬', 'Quote van de dag'], ['🔍', 'Offline zoeken in 146.000+ producten'], ['🥫', 'Vernieuwd Producten-tabblad']];
+function showNewsIfNeeded() {
+  if (S.seenNews === NEWS_ID) return false;
+  const fresh = !Object.keys(S.diary).length && !Object.keys(S.foods).length;
+  S.seenNews = NEWS_ID; save();
+  if (fresh) return false; // nieuwe gebruikers hoeven geen 'wat is er nieuw'
+  const el = document.createElement('div');
+  el.id = 'news'; el.className = 'news';
+  el.innerHTML = `<div class="news-card"><h2>✨ Nieuw in NutriLog</h2>
+    <ul>${NEWS.map(([i, t]) => `<li><span>${i}</span>${esc(t)}</li>`).join('')}</ul>
+    <button class="primary addbig">Top!</button></div>`;
+  const close = () => { el.classList.add('out'); setTimeout(() => { el.remove(); afterRender(); }, 250); };
+  el.querySelector('button').onclick = close;
+  el.onclick = e => { if (e.target === el) close(); };
+  document.body.appendChild(el);
+  return true;
 }
 
 // ---------- ochtendquote ----------
