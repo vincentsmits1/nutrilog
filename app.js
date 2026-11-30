@@ -2,7 +2,7 @@
 /* NutriLog – calorie- & eiwittracker voor je telefoon.
    Alles wordt lokaal op het toestel bewaard (localStorage). Onbekende barcodes worden opgezocht in Open Food Facts. */
 
-const VERSION = '1.4.0';
+const VERSION = '1.4.1';
 const NEVO_SRC = 'NEVO-online versie 2025/9.0, RIVM, Bilthoven';
 
 // ---------- helpers ----------

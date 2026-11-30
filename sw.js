@@ -32,8 +32,9 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return; // Open Food Facts e.d. gewoon via netwerk
   if (url.pathname.includes('/data/')) return e.respondWith(dataFirst(e.request));
+  // cache: 'no-cache' → altijd bij GitHub checken of er een nieuwe versie is (GitHub laat anders 10 min. de oude staan)
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: 'no-cache' })
       .then(res => { if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); } return res; })
       .catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('./index.html')))
   );
