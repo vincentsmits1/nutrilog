@@ -219,6 +219,7 @@ function renderDiary() {
       <button class="icon" data-act="next" aria-label="Volgende dag">›</button>
     </div>
     <section class="card summary">
+      ${isKerstTijd() ? kerstman() : ''}
       <div class="kring">
         ${ring({ value: t.kcal, goal: g.kcal, color: left < 0 ? 'var(--danger)' : 'var(--accent)', big: r0(Math.abs(left)), small: left < 0 ? 'kcal te veel' : 'kcal over' })}
         <div class="keq"><div><b>${r0(t.kcal)}</b><small>gegeten</small></div><div><b>${r0(g.kcal)}</b><small>doel</small></div></div>
@@ -1568,6 +1569,25 @@ function updateKerstlampjes() {
   el.innerHTML = Array.from({ length: 70 }, (_, i) =>
     `<span style="--c:${colors[i % colors.length]};--d:${(Math.random() * 2).toFixed(2)}s;--s:${(1.2 + Math.random() * 1.4).toFixed(2)}s"><i></i></span>`).join('');
   hdr.appendChild(el);
+}
+// kerstman die op de rand van de calorie-kaart zit (rand = y 50 in de tekening)
+function kerstman() {
+  const been = (x, cls) => `<g class="been ${cls}"><rect x="${x}" y="47" width="8" height="15" rx="2" fill="#dc2626"/>
+    <rect x="${x - .5}" y="59" width="9" height="4" rx="2" fill="#fff"/><ellipse cx="${x + 5}" cy="66" rx="6.5" ry="4" fill="#1f2937"/></g>`;
+  return `<svg class="kerstman" viewBox="0 0 60 72" aria-hidden="true">
+    ${been(21, 'l')}${been(31, 'r')}
+    <rect x="16" y="28" width="28" height="23" rx="9" fill="#dc2626"/>
+    <rect x="22" y="28" width="16" height="23" fill="#fff" opacity=".9"/>
+    <rect x="16" y="41" width="28" height="4" fill="#1f2937"/><rect x="27" y="40.5" width="6" height="5" rx="1" fill="none" stroke="#facc15" stroke-width="1.5"/>
+    <ellipse cx="13" cy="40" rx="4.5" ry="8" fill="#dc2626" transform="rotate(18 13 40)"/><circle cx="11.5" cy="48" r="3.5" fill="#1f2937"/>
+    <ellipse cx="47" cy="40" rx="4.5" ry="8" fill="#dc2626" transform="rotate(-18 47 40)"/><circle cx="48.5" cy="48" r="3.5" fill="#1f2937"/>
+    <circle cx="30" cy="21" r="8" fill="#f6c9a8"/>
+    <path d="M21 21 Q22 37 30 38 Q38 37 39 21 Q35 26 30 25 Q25 26 21 21Z" fill="#fff"/>
+    <path d="M26 26.5 Q30 24 34 26.5 Q30 28 26 26.5Z" fill="#f1f5f9"/>
+    <circle cx="27" cy="20" r="1.1" fill="#1f2937"/><circle cx="33" cy="20" r="1.1" fill="#1f2937"/><circle cx="30" cy="23" r="1.6" fill="#f4a39a"/>
+    <path d="M21 15 Q27 0 40 4 Q46 6 48 12 L39 14Z" fill="#dc2626"/><circle cx="48" cy="13" r="3.2" fill="#fff"/>
+    <rect x="20" y="12.5" width="20" height="5" rx="2.5" fill="#fff"/>
+  </svg>`;
 }
 function nieuwjaarIfNeeded() {
   if (!isNieuwjaar()) return false;

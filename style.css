@@ -32,7 +32,14 @@ h1, h2, h3 { margin: 0; }
   box-shadow: 0 0 6px 2px var(--c); animation: twinkle var(--s) ease-in-out var(--d) infinite alternate; }
 .xmas i::before { content: ''; position: absolute; left: 1.5px; top: -3px; width: 5px; height: 4px; border-radius: 1px; background: #4b5563; }
 @keyframes twinkle { from { opacity: 1; } to { opacity: .35; box-shadow: 0 0 2px 0 var(--c); } }
-@media (prefers-reduced-motion: reduce) { .xmas i { animation: none; } }
+/* kerstman op de rand van de calorie-kaart */
+.summary { position: relative; }
+.kerstman { position: absolute; left: 64px; top: -50px; width: 60px; height: 72px; pointer-events: none; z-index: 1;
+  filter: drop-shadow(0 2px 2px rgba(0,0,0,.25)); }
+.kerstman .been { transform-box: fill-box; transform-origin: 50% 0; animation: bungel 1.1s ease-in-out infinite alternate; }
+.kerstman .been.r { animation-delay: -.55s; }
+@keyframes bungel { from { transform: rotate(14deg); } to { transform: rotate(-14deg); } }
+@media (prefers-reduced-motion: reduce) { .xmas i, .kerstman .been { animation: none; } }
 
 /* feestjes */
 canvas.confetti { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 80; }
