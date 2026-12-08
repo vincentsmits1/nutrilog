@@ -1558,7 +1558,8 @@ function confetti() {
 // Testen kan met ?feest=kerst of ?feest=nieuwjaar in de adresbalk.
 const feestTest = new URLSearchParams(location.search).get('feest');
 function isKerstTijd(d = new Date()) { return feestTest === 'kerst' || (d.getMonth() === 11 && d.getDate() >= 18 && d.getDate() <= 26); }
-function isNieuwjaar(d = new Date()) { return feestTest === 'nieuwjaar' || (d.getMonth() === 0 && d.getDate() === 1); }
+// 1 of 2 januari: wie de app op 1 januari niet opent, ziet het vuurwerk alsnog op de 2e (maar nooit twee keer, zie S.nyDone)
+function isNieuwjaar(d = new Date()) { return feestTest === 'nieuwjaar' || (d.getMonth() === 0 && d.getDate() <= 2); }
 function updateKerstlampjes() {
   const hdr = $('.top'), have = $('#xmas');
   if (!isKerstTijd()) { have?.remove(); return; }
