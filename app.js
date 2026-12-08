@@ -2,7 +2,7 @@
 /* NutriLog – calorie- & eiwittracker voor je telefoon.
    Alles wordt lokaal op het toestel bewaard (localStorage). Onbekende barcodes worden opgezocht in Open Food Facts. */
 
-const VERSION = '1.6.1';
+const VERSION = '1.6.2';
 const NEVO_SRC = 'NEVO-online versie 2025/9.0, RIVM, Bilthoven';
 
 // ---------- helpers ----------
@@ -1483,8 +1483,10 @@ let celebQueue = [], celebBusy = false;
 function afterRender() {
   const st = computeStreak();
   updateStreakUI(st);
+  updateKerstlampjes();
   if ($('#quote') || $('#news')) return; // eerst de ochtendquote / het nieuws wegtikken
   if (showNewsIfNeeded()) return;
+  if (nieuwjaarIfNeeded()) return;
   S.cel ||= { ms: MILESTONES.filter(m => m <= st.streak).pop() || 0, fz: st.used.slice() }; // eerste keer: niets met terugwerkende kracht vieren
   const t = today(), c = S.cel, done = (c[t] ||= {});
   let changed = false;
@@ -1551,6 +1553,81 @@ function confetti() {
     if (el < 2800) requestAnimationFrame(frame); else cv.remove();
   })(t0);
 }
+// ---------- feestdagen: kerstverlichting & nieuwjaarsvuurwerk ----------
+// Testen kan met ?feest=kerst of ?feest=nieuwjaar in de adresbalk.
+const feestTest = new URLSearchParams(location.search).get('feest');
+function isKerstTijd(d = new Date()) { return feestTest === 'kerst' || (d.getMonth() === 11 && d.getDate() >= 18 && d.getDate() <= 26); }
+function isNieuwjaar(d = new Date()) { return feestTest === 'nieuwjaar' || (d.getMonth() === 0 && d.getDate() === 1); }
+function updateKerstlampjes() {
+  const hdr = $('.top'), have = $('#xmas');
+  if (!isKerstTijd()) { have?.remove(); return; }
+  if (have || !hdr) return;
+  const el = document.createElement('div');
+  el.id = 'xmas'; el.className = 'xmas'; el.setAttribute('aria-hidden', 'true');
+  const colors = ['#ef4444', '#facc15', '#22c55e', '#3b82f6', '#f97316', '#e879f9'];
+  el.innerHTML = Array.from({ length: 70 }, (_, i) =>
+    `<span style="--c:${colors[i % colors.length]};--d:${(Math.random() * 2).toFixed(2)}s;--s:${(1.2 + Math.random() * 1.4).toFixed(2)}s"><i></i></span>`).join('');
+  hdr.appendChild(el);
+}
+function nieuwjaarIfNeeded() {
+  if (!isNieuwjaar()) return false;
+  const nu = new Date(), jaar = nu.getFullYear() + (nu.getMonth() === 11 ? 1 : 0); // test in december: komend jaar
+  if (S.nyDone === jaar && feestTest !== 'nieuwjaar') return false;
+  if (feestTest === 'nieuwjaar' && window.__nyShown) return false;
+  window.__nyShown = true;
+  if (feestTest !== 'nieuwjaar') { S.nyDone = jaar; save(); }
+  vuurwerk();
+  setTimeout(() => celebrate('🎆', `Gelukkig nieuwjaar ${jaar}!`, 'Op een gezond en sterk jaar 🥂'), 1200);
+  return true;
+}
+function vuurwerk(duur = 7000) {
+  const cv = document.createElement('canvas');
+  cv.className = 'confetti';
+  const dpr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  document.body.appendChild(cv);
+  const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
+  const colors = ['#facc15', '#ef4444', '#22c55e', '#3b82f6', '#ec4899', '#a855f7', '#f97316', '#ffffff'];
+  const pick = () => colors[(Math.random() * colors.length) | 0];
+  const rockets = [], sparks = [];
+  const launch = () => rockets.push({
+    x: W * (0.15 + Math.random() * 0.7), y: H, vx: (Math.random() - 0.5) * 1.5,
+    vy: -Math.sqrt(2 * 0.12 * H * (0.45 + Math.random() * 0.35)), c: pick(),
+  });
+  const burst = r => {
+    const n = 60 + ((Math.random() * 40) | 0), sp = 2.5 + Math.random() * 2.5, mix = Math.random() < 0.4;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2, v = sp * (0.6 + Math.random() * 0.4);
+      sparks.push({ x: r.x, y: r.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, fade: 0.01 + Math.random() * 0.01, c: mix && i % 2 ? pick() : r.c });
+    }
+  };
+  const t0 = performance.now();
+  let nextLaunch = 0;
+  (function frame(now) {
+    const el = now - t0;
+    if (el < duur && el >= nextLaunch) { launch(); if (Math.random() < 0.35) launch(); nextLaunch = el + 280 + Math.random() * 450; }
+    // vorige frame laten vervagen → staartjes
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'source-over';
+    for (let i = rockets.length - 1; i >= 0; i--) {
+      const r = rockets[i];
+      r.vy += 0.12; r.x += r.vx; r.y += r.vy;
+      ctx.fillStyle = '#fde68a'; ctx.beginPath(); ctx.arc(r.x, r.y, 2.2, 0, 7); ctx.fill();
+      if (r.vy >= -0.5) { burst(r); rockets.splice(i, 1); }
+    }
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const p = sparks[i];
+      p.vy += 0.045; p.vx *= 0.985; p.vy *= 0.985; p.x += p.vx; p.y += p.vy; p.life -= p.fade;
+      if (p.life <= 0) { sparks.splice(i, 1); continue; }
+      ctx.globalAlpha = p.life; ctx.fillStyle = p.c;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 2, 0, 7); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    if (el < duur || rockets.length || sparks.length) requestAnimationFrame(frame); else cv.remove();
+  })(t0);
+}
+
 let audioCtx;
 function playChime() {
   try {
