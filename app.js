@@ -1591,6 +1591,45 @@ function kerstman() {
     <rect x="20" y="12.5" width="20" height="5" rx="2.5" fill="#fff"/>
   </svg>`;
 }
+// kerstman in een arreslee met rendieren die af en toe over het scherm vliegt
+function rendier(x, neus) {
+  return `<g class="rendier" transform="translate(${x} 0)">
+    <path d="M6 40 l-5 12 M10 41 l-1 13 M28 41 l4 12 M32 40 l8 10" stroke="#7c4a1e" stroke-width="2.6" stroke-linecap="round"/>
+    <ellipse cx="20" cy="36" rx="15" ry="7.5" fill="#9a5b26"/><ellipse cx="20" cy="39" rx="9" ry="3.5" fill="#d6a46b"/>
+    <path d="M30 33 Q36 26 37 19" stroke="#9a5b26" stroke-width="6" stroke-linecap="round" fill="none"/>
+    <ellipse cx="41" cy="18" rx="7" ry="4.5" fill="#9a5b26"/><circle cx="40" cy="16" r="1" fill="#1f2937"/>
+    <path d="M36 14 l-3 -9 M34 9 l-5 -2 M39 13 l1 -9 M40 7 l4 -3" stroke="#6b3f17" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="48" cy="19" r="${neus ? 2.6 : 1.6}" fill="${neus ? '#ef4444' : '#3f2a17'}" ${neus ? 'class="neus"' : ''}/>
+    <path d="M5 33 l-4 -3" stroke="#9a5b26" stroke-width="3" stroke-linecap="round"/>
+  </g>`;
+}
+function kerstSlee() {
+  if (!isKerstTijd() || document.hidden || $('#quote') || $('#news') || $('#slee')) return;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const el = document.createElement('div');
+  el.id = 'slee'; el.className = 'slee'; el.setAttribute('aria-hidden', 'true');
+  el.style.setProperty('--y', `${Math.round(innerHeight * (0.12 + Math.random() * 0.3))}px`);
+  el.innerHTML = `<svg viewBox="0 0 215 64">
+    <g class="sterren"><circle cx="2" cy="44" r="1.6"/><circle cx="-10" cy="36" r="1.2"/><circle cx="-22" cy="48" r="1"/><circle cx="-30" cy="40" r="1.4"/></g>
+    <path d="M62 38 Q90 30 112 30 M62 38 Q120 32 162 30" stroke="#facc15" stroke-width="1" fill="none"/>
+    <circle cx="16" cy="28" r="10" fill="#92400e"/><path d="M12 19 q4 -5 8 0" stroke="#78350f" stroke-width="2" fill="none"/>
+    <circle cx="38" cy="26" r="10" fill="#dc2626"/>
+    <circle cx="40" cy="14" r="6" fill="#f6c9a8"/><path d="M34 15 Q35 25 40 25 Q46 25 46 15 Q43 19 40 18 Q37 19 34 15Z" fill="#fff"/>
+    <path d="M34 11 Q38 1 46 4 Q50 6 50 11 L45 10Z" fill="#dc2626"/><circle cx="50" cy="11" r="2.2" fill="#fff"/><rect x="33.5" y="9" width="13" height="3.5" rx="1.7" fill="#fff"/>
+    <path d="M4 30 Q3 50 22 50 L56 50 Q64 50 64 42 L64 32 L52 36 L18 36 Q12 24 4 30Z" fill="#b91c1c"/>
+    <path d="M10 40 L58 40" stroke="#facc15" stroke-width="1.5"/>
+    <path d="M14 50 l-2 7 M52 50 l2 7 M0 57 L60 57 Q70 57 70 49" stroke="#facc15" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+    ${rendier(108)}${rendier(158, true)}
+  </svg>`;
+  el.addEventListener('animationend', e => { if (e.target === el) el.remove(); });
+  document.body.appendChild(el);
+}
+let sleeTimer;
+function planSlee(wacht = 60000 + Math.random() * 90000) { // elke 1 à 2,5 minuut
+  clearTimeout(sleeTimer);
+  if (!isKerstTijd()) return;
+  sleeTimer = setTimeout(() => { kerstSlee(); planSlee(); }, wacht);
+}
 function nieuwjaarIfNeeded() {
   if (!isNieuwjaar()) return false;
   const nu = new Date(), jaar = nu.getFullYear() + (nu.getMonth() === 11 ? 1 : 0); // test in december: komend jaar
@@ -1784,6 +1823,7 @@ checkImport();
 addEventListener('hashchange', checkImport);
 setTimeout(loadDb, 400);
 setTimeout(loadMilieu, 200);
+planSlee(feestTest === 'kerst' ? 2000 : 15000 + Math.random() * 30000); // eerste vlucht kort na het openen
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => { });
 // dag wisselt om middernacht terwijl de app open staat
 document.addEventListener('visibilitychange', () => {

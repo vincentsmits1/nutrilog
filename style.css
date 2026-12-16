@@ -39,6 +39,17 @@ h1, h2, h3 { margin: 0; }
 .kerstman .been { transform-box: fill-box; transform-origin: 50% 0; animation: bungel 1.1s ease-in-out infinite alternate; }
 .kerstman .been.r { animation-delay: -.55s; }
 @keyframes bungel { from { transform: rotate(14deg); } to { transform: rotate(-14deg); } }
+/* vliegende arreslee */
+.slee { position: fixed; left: 0; top: var(--y); width: 190px; z-index: 70; pointer-events: none;
+  animation: vlieg 9s linear forwards; filter: drop-shadow(0 3px 3px rgba(0,0,0,.3)); }
+.slee svg { display: block; width: 100%; overflow: visible; animation: zweef 1.6s ease-in-out infinite alternate; }
+.slee .sterren { fill: #fde68a; animation: twinkle .5s ease-in-out infinite alternate; }
+.slee .rendier { animation: hop .4s ease-in-out infinite alternate; }
+.slee .rendier + .rendier { animation-delay: -.2s; }
+.slee .neus { filter: drop-shadow(0 0 3px #ef4444); }
+@keyframes vlieg { from { transform: translateX(-230px); } to { transform: translateX(calc(100vw + 40px)); } }
+@keyframes zweef { from { transform: translateY(-8px) rotate(-4deg); } to { transform: translateY(8px) rotate(2deg); } }
+@keyframes hop { to { translate: 0 -2px; } }
 @media (prefers-reduced-motion: reduce) { .xmas i, .kerstman .been { animation: none; } }
 
 /* feestjes */
