@@ -1557,12 +1557,13 @@ function confetti() {
 // ---------- feestdagen: kerstverlichting & nieuwjaarsvuurwerk ----------
 // Testen kan met ?feest=kerst of ?feest=nieuwjaar in de adresbalk.
 const feestTest = new URLSearchParams(location.search).get('feest');
-function isKerstTijd(d = new Date()) { return feestTest === 'kerst' || (d.getMonth() === 11 && d.getDate() >= 18 && d.getDate() <= 26); }
+// kerstman vanaf 18 december, de lampjes al vanaf 16 december; alles t/m 26 december
+function isKerstTijd(d = new Date(), vanaf = 18) { return feestTest === 'kerst' || (d.getMonth() === 11 && d.getDate() >= vanaf && d.getDate() <= 26); }
 // 1 of 2 januari: wie de app op 1 januari niet opent, ziet het vuurwerk alsnog op de 2e (maar nooit twee keer, zie S.nyDone)
 function isNieuwjaar(d = new Date()) { return feestTest === 'nieuwjaar' || (d.getMonth() === 0 && d.getDate() <= 2); }
 function updateKerstlampjes() {
   const hdr = $('.top'), have = $('#xmas');
-  if (!isKerstTijd()) { have?.remove(); return; }
+  if (!isKerstTijd(new Date(), 16)) { have?.remove(); return; }
   if (have || !hdr) return;
   const el = document.createElement('div');
   el.id = 'xmas'; el.className = 'xmas'; el.setAttribute('aria-hidden', 'true');
