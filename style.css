@@ -1,12 +1,12 @@
 :root {
   --bg: #f3f5f4; --card: #ffffff; --text: #15201a; --muted: #6b7a72; --line: #e3e8e5;
-  --accent: #1e3a6e; --accent-soft: #dce5f5; --danger: #dc2626;
+  --accent: #15803d; --accent-soft: #dcfce7; --danger: #dc2626;
   --p: #2563eb; --c: #d97706; --f: #db2777; --w: #0891b2; --gold: #eab308;
   --radius: 16px; --shadow: 0 1px 3px rgba(0,0,0,.06), 0 4px 14px rgba(0,0,0,.04);
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #0e1411; --card: #17201b; --text: #e7efe9; --muted: #8fa097; --line: #26322b;
-    --accent: #5b8bd9; --accent-soft: #172a4a; --p: #60a5fa; --w: #22d3ee; --shadow: none; }
+    --accent: #22c55e; --accent-soft: #143322; --p: #60a5fa; --w: #22d3ee; --shadow: none; }
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
@@ -74,7 +74,7 @@ canvas.confetti { position: fixed; inset: 0; width: 100vw; height: 100vh; pointe
 
 /* ochtendquote */
 .quote-screen { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 32px 28px;
-  background: radial-gradient(900px 600px at 20% 0%, #1e3a6e 0%, transparent 60%), radial-gradient(700px 600px at 100% 100%, #0e7490 0%, transparent 55%), #0a1220;
+  background: radial-gradient(900px 600px at 20% 0%, #22c55e 0%, transparent 60%), radial-gradient(700px 600px at 100% 100%, #0e7490 0%, transparent 55%), #0b1410;
   color: #fff; cursor: pointer; animation: qin .45s ease; }
 .quote-screen.out { opacity: 0; transition: opacity .3s; }
 @keyframes qin { from { opacity: 0; transform: scale(1.03); } to { opacity: 1; transform: none; } }
@@ -264,7 +264,7 @@ details summary { cursor: pointer; color: var(--muted); padding: 10px 0 4px; }
   padding: 10px 14px; border-radius: 12px; opacity: 0; pointer-events: none; transition: .25s; z-index: 60; max-width: 92vw;
   display: flex; gap: 14px; align-items: center; }
 .toast.show { opacity: 1; transform: translateX(-50%); pointer-events: auto; }
-.toast button { background: none; border: 0; color: #93b4f0; font-weight: 700; cursor: pointer; padding: 0; }
+.toast button { background: none; border: 0; color: #4ade80; font-weight: 700; cursor: pointer; padding: 0; }
 
 /* week */
 svg.chart { width: 100%; height: auto; display: block; }
