@@ -50,7 +50,10 @@ h1, h2, h3 { margin: 0; }
 @keyframes vlieg { from { transform: translateX(-230px); } to { transform: translateX(calc(100vw + 40px)); } }
 @keyframes zweef { from { transform: translateY(-8px) rotate(-4deg); } to { transform: translateY(8px) rotate(2deg); } }
 @keyframes hop { to { translate: 0 -2px; } }
-@media (prefers-reduced-motion: reduce) { .xmas i, .kerstman .been { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  .slee { display: none; }
+}
 
 /* feestjes */
 canvas.confetti { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 80; }

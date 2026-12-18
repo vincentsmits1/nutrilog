@@ -2,7 +2,7 @@
 /* NutriLog – calorie- & eiwittracker voor je telefoon.
    Alles wordt lokaal op het toestel bewaard (localStorage). Onbekende barcodes worden opgezocht in Open Food Facts. */
 
-const VERSION = '1.6.2';
+const VERSION = '1.6.3';
 const NEVO_SRC = 'NEVO-online versie 2025/9.0, RIVM, Bilthoven';
 
 // ---------- helpers ----------
@@ -16,13 +16,22 @@ const parseYmd = s => { const [y, m, d] = s.split('-').map(Number); return new D
 const addDays = (s, n) => { const d = parseYmd(s); d.setDate(d.getDate() + n); return ymd(d); };
 const today = () => ymd(new Date());
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-const isCode = c => /^\d{6,14}$/.test(String(c));
+const isCode = c => /^\d{8,14}$/.test(String(c));
 
 function eanValid(s) {
   if (!/^(\d{8}|\d{12,14})$/.test(s)) return false;
   const d = s.split('').map(Number), check = d.pop();
   const sum = d.reverse().reduce((t, x, i) => t + x * (i % 2 === 0 ? 3 : 1), 0);
   return (10 - (sum % 10)) % 10 === check;
+}
+function upcEan(s) {
+  if (!/^\d{8}$/.test(s) || !/^[01]/.test(s)) return null;
+  const last = s[6];
+  const expanded = last <= '2' ? s.slice(0, 3) + last + '0000' + s.slice(3, 6) + s[7]
+    : last === '3' ? s.slice(0, 4) + '00000' + s.slice(4, 6) + s[7]
+    : last === '4' ? s.slice(0, 5) + '00000' + s[5] + s[7]
+    : s.slice(0, 6) + '0000' + s.slice(6);
+  return eanValid(expanded) ? expanded : null;
 }
 
 const MEALS = { breakfast: 'Ontbijt', lunch: 'Lunch', dinner: 'Avondeten', snacks: 'Tussendoortjes' };
@@ -45,7 +54,17 @@ function migrateSettings(s = {}) {
   delete s.protPerKg; delete s.fatPct;
   return s;
 }
-const fromData = j => ({ ...structuredClone(DEFAULTS), ...j, settings: { ...DEFAULTS.settings, ...migrateSettings(j.settings || {}) } });
+const fromData = (j = {}) => {
+  const src = j && typeof j === 'object' && !Array.isArray(j) ? j : {};
+  const objectOf = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  const settings = { ...DEFAULTS.settings, ...migrateSettings({ ...objectOf(src.settings) }) };
+  for (const k of Object.keys(DEFAULTS.settings)) if (k !== 'sound') settings[k] = num(settings[k]) ?? DEFAULTS.settings[k];
+  settings.sound = typeof settings.sound === 'boolean' ? settings.sound : DEFAULTS.settings.sound;
+  const water = Object.fromEntries(Object.entries(objectOf(src.water)).map(([d, v]) => [d, Math.max(0, num(v) || 0)]));
+  const profile = objectOf(src.profile);
+  return { ...structuredClone(DEFAULTS), ...src, diary: objectOf(src.diary), water, foods: objectOf(src.foods), meals: objectOf(src.meals),
+    profile: { sex: profile.sex === 'm' || profile.sex === 'v' ? profile.sex : null, birthYear: num(profile.birthYear) || null }, settings };
+};
 function load() {
   try { return fromData(JSON.parse(localStorage.getItem(KEY) || '{}')); }
   catch { return structuredClone(DEFAULTS); }
@@ -55,7 +74,7 @@ function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); }
   catch { toast('Opslaan mislukt – opslag vol?'); }
 }
-navigator.storage?.persist?.();
+Promise.resolve(navigator.storage?.persist?.()).catch(() => {});
 
 function goals() {
   const s = S.settings;
@@ -161,16 +180,18 @@ function removeEntry(id, date = day) {
   save();
 }
 function quickAdd(food, meal) {
-  const e = addEntry(food, { meal, ...defaultPortion(S.foods[food.code] || food) });
+  const d = day;
+  const e = addEntry(food, { meal, date: d, ...defaultPortion(S.foods[food.code] || food) });
   closeAll(); render();
-  toast(`✓ ${e.name} · ${r0(e.n.kcal)} kcal · ${r0(e.n.p)} g eiwit`, { label: 'Ongedaan', fn: () => { removeEntry(e.id); render(); } });
+  toast(`✓ ${e.name} · ${r0(e.n.kcal)} kcal · ${r0(e.n.p)} g eiwit`, { label: 'Ongedaan', fn: () => { removeEntry(e.id, d); render(); } });
 }
 function copyYesterday(meal) {
-  const src = (S.diary[addDays(day, -1)] || []).filter(e => e.meal === meal);
+  const d = day;
+  const src = (S.diary[addDays(d, -1)] || []).filter(e => e.meal === meal);
   if (!src.length) return toast(`Gisteren geen ${MEALS[meal].toLowerCase()} gelogd`);
-  const ids = src.map(e => { const c = { ...structuredClone(e), id: uid() }; (S.diary[day] ||= []).push(c); return c.id; });
+  const ids = src.map(e => { const c = { ...structuredClone(e), id: uid() }; (S.diary[d] ||= []).push(c); return c.id; });
   save(); render();
-  toast(`${src.length} item(s) gekopieerd`, { label: 'Ongedaan', fn: () => { ids.forEach(id => removeEntry(id)); render(); } });
+  toast(`${src.length} item(s) gekopieerd`, { label: 'Ongedaan', fn: () => { ids.forEach(id => removeEntry(id, d)); render(); } });
 }
 
 // ---------- dagboek ----------
@@ -203,8 +224,9 @@ function dayLabel(d) {
 }
 function amountLabel(e) {
   if (e.unit === 'quick') return 'snel toegevoegd';
-  if (e.unit === 'serving') return `${r1(e.amount)}× portie (${r0(e.grams)} g)`;
-  return `${r1(e.grams)} g`;
+  const unit = S.foods[e.key]?.unitLabel || 'g';
+  if (e.unit === 'serving') return `${r1(e.amount)}× portie (${r0(e.grams)} ${unit})`;
+  return `${r1(e.grams)} ${unit}`;
 }
 
 function renderDiary() {
@@ -248,7 +270,7 @@ function renderDiary() {
       return `<section class="card meal">
         <h3>${label}<small>${r0(kc)} kcal · ${r0(pr)} g eiwit</small></h3>
         ${list.length ? `<ul class="list">${list.map(e => e.kind === 'meal' ? mealEntryRow(e) : `
-          <li data-entry="${e.id}"><div class="grow"><b>${esc(e.name)}</b>
+          <li data-entry="${esc(e.id)}"><div class="grow"><b>${esc(e.name)}</b>
             <small>${esc([e.brand, amountLabel(e)].filter(Boolean).join(' · '))}</small></div>
             <span class="kc">${r0(e.n?.kcal)}<small>${r0(e.n?.p)} g eiwit</small></span></li>`).join('')}</ul>` : ''}
         <div class="mealbtns"><button class="link" data-add="${m}">+ Toevoegen</button>
@@ -361,9 +383,9 @@ function bodyQuick() {
   const seen = new Set(favs.map(f => f.code));
   // vaak gegeten bij deze maaltijd eerst
   const mealCount = {};
-  for (const [d, list] of Object.entries(S.diary)) if (d >= addDays(today(), -60))
+  for (const [d, list] of Object.entries(S.diary)) if (d >= addDays(today(), -60) && d <= today())
     for (const e of list) if (e.meal === sheetState.meal && e.key) mealCount[e.key] = (mealCount[e.key] || 0) + 1;
-  const freq = all.filter(f => !seen.has(f.code) && (mealCount[f.code] || f.useCount > 1))
+  const freq = all.filter(f => !seen.has(f.code) && mealCount[f.code] > 0)
     .sort((a, b) => (mealCount[b.code] || 0) - (mealCount[a.code] || 0) || (b.useCount || 0) - (a.useCount || 0)).slice(0, 15);
   freq.forEach(f => seen.add(f.code));
   const recent = all.filter(f => !seen.has(f.code) && f.lastUsed).sort((a, b) => b.lastUsed - a.lastUsed).slice(0, 15);
@@ -534,7 +556,8 @@ async function startNative() {
         const codes = await sc.detector.detect(video);
         for (const c of codes) {
           const v = String(c.rawValue || '').trim();
-          if (c.format === 'upc_e' ? /^\d{6,8}$/.test(v) : eanValid(v)) return found(v);
+          const code = c.format === 'upc_e' ? upcEan(v) : (eanValid(v) ? v : null);
+          if (code) return found(code);
         }
       } catch { /* frame niet klaar */ }
       sc.timer = setTimeout(tick, 100);
@@ -559,7 +582,10 @@ async function startFallback() {
     const F = Html5QrcodeSupportedFormats;
     sc.h5 = new Html5Qrcode('h5q', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E], verbose: false });
     await sc.h5.start({ facingMode: 'environment' }, { fps: 12, qrbox: (w, h) => ({ width: Math.floor(Math.min(w * 0.8, 340)), height: Math.floor(Math.min(h * 0.4, 160)) }) },
-      txt => { if (eanValid(txt) || /^\d{6,8}$/.test(txt)) found(txt); }, () => { });
+      txt => {
+        const code = eanValid(txt) ? txt : upcEan(txt);
+        if (code) found(code);
+      }, () => { });
     scanMsg('Houd de barcode in het kader');
   } catch {
     if (sc.h5) { try { sc.h5.clear(); } catch { } sc.h5 = null; }
@@ -591,13 +617,17 @@ $('#scanTorch').onclick = async () => {
   sc.torch = !sc.torch;
   try { await track.applyConstraints({ advanced: [{ torch: sc.torch }] }); $('#scanTorch').classList.toggle('on', sc.torch); } catch { }
 };
-$('#scanManual').onsubmit = e => { e.preventDefault(); const v = $('#scanCode').value.replace(/\D/g, ''); if (v.length >= 6) found(v); else toast('Ongeldige barcode'); };
+$('#scanManual').onsubmit = e => {
+  e.preventDefault();
+  const v = $('#scanCode').value.replace(/\D/g, ''), expanded = upcEan(v);
+  if (eanValid(v)) found(v);
+  else if (expanded) found(expanded);
+  else toast('Ongeldige barcode – controleer het controlecijfer');
+};
 
 async function lookupBarcode(raw) {
   const code = String(raw).replace(/\D/g, '');
-  const variants = [code];
-  if (code.length === 12) variants.push('0' + code);
-  if (code.length === 13 && code[0] === '0') variants.push(code.slice(1));
+  const variants = [...new Set([code, code.length < 14 ? '0' + code : code, code.length > 8 && code[0] === '0' ? code.slice(1) : code])];
   for (const v of variants) if (S.foods[v]) return openPortion(S.foods[v]);
   await loadDb();
   for (const v of variants) if (DB.byCode.has(v)) return openPortion(dbFood(DB.byCode.get(v)));
@@ -647,7 +677,7 @@ function openPortion(food, entry = null) {
         <div class="row">
           <label class="f"><span>Hoeveelheid</span><input id="amt" type="number" inputmode="decimal" step="any" min="0" value="${r1(def.amount)}"></label>
           <label class="f"><span>Eenheid</span><select id="unit"><option value="g">${f.unitLabel === 'ml' ? 'ml' : 'gram'}</option>
-            ${hasServ ? `<option value="serving">portie (${r0(f.servingG)} g)</option>` : ''}</select></label>
+            ${hasServ ? `<option value="serving">portie (${r0(f.servingG)} ${esc(f.unitLabel || 'g')})</option>` : ''}</select></label>
         </div>
         <div class="chips" id="chips"></div>
         <label class="f"><span>Maaltijd</span>${mealSelect('pMeal', entry?.meal || st.meal)}</label>
@@ -669,7 +699,7 @@ function openPortion(food, entry = null) {
     const g = grams(), n = nutrFor(f, g);
     $('#live').innerHTML = `<div class="kcal"><b>${r0(n.kcal)}</b><small>kcal</small></div><div class="p"><b>${r1(n.p)}</b><small>eiwit g</small></div>
       <div><b>${r1(n.c)}</b><small>koolh. g</small></div><div><b>${r1(n.f)}</b><small>vet g</small></div>`;
-    $('#nt').innerHTML = `<tr><th></th><th>${r1(g)} g</th><th>per 100 g</th></tr>` + NUTR.map(([k, l, u, sub]) =>
+    $('#nt').innerHTML = `<tr><th></th><th>${r1(g)} ${esc(f.unitLabel || 'g')}</th><th>per 100 ${esc(f.unitLabel || 'g')}</th></tr>` + NUTR.map(([k, l, u, sub]) =>
       `<tr class="${sub ? 'sub' : ''}"><td>${l}</td><td>${k === 'kcal' ? r0(n[k]) : r1(n[k])} ${u}</td><td class="muted">${r1(f.per100?.[k])}</td></tr>`).join('');
   };
   chips(); upd();
@@ -698,9 +728,10 @@ function openPortion(food, entry = null) {
       Object.assign(entry, { meal, unit: unitEl.value, amount, grams: g, n: nutrFor(sf, g), name: sf.name, brand: sf.brand || '' });
       save(); closeAll(); render(); toast('Opgeslagen');
     } else {
-      const e = addEntry(f, { meal, unit: unitEl.value, amount });
+      const d = day;
+      const e = addEntry(f, { meal, unit: unitEl.value, amount, date: d });
       closeAll(); if (tab !== 'diary') setTab('diary'); else render();
-      toast(`✓ ${e.name} · ${r0(e.n.kcal)} kcal · ${r0(e.n.p)} g eiwit`, { label: 'Ongedaan', fn: () => { removeEntry(e.id); render(); } });
+      toast(`✓ ${e.name} · ${r0(e.n.kcal)} kcal · ${r0(e.n.p)} g eiwit`, { label: 'Ongedaan', fn: () => { removeEntry(e.id, d); render(); } });
     }
   };
 }
@@ -711,7 +742,7 @@ function foodForm(f) {
   const inp = (id, label, val, extra = 'inputmode="decimal"') => `<label class="f"><span>${label}</span><input id="${id}" value="${esc(val ?? '')}" ${extra}></label>`;
   return `
     ${inp('fName', 'Naam *', f.name, '')}
-    <div class="grid2">${inp('fBrand', 'Merk', f.brand, '')}${inp('fServ', 'Portie (g)', f.servingG)}</div>
+    <div class="grid2">${inp('fBrand', 'Merk', f.brand, '')}${inp('fServ', `Portie (${esc(f.unitLabel || 'g')})`, f.servingG)}</div>
     ${inp('fCode', 'Barcode', isCode(f.code) ? f.code : '', 'inputmode="numeric"')}
     <p class="sec-title" style="margin:4px 0 8px">Per 100 g (zie verpakking)</p>
     <div class="grid3">${inp('fK', 'kcal *', p.kcal)}${inp('fP', 'Eiwit g', p.p)}${inp('fC', 'Koolh. g', p.c)}</div>
@@ -758,6 +789,7 @@ function openFoodEditor(food, { fromScan = false, entry = null } = {}) {
   $('#okFood').onclick = () => {
     const f = readFoodForm(existing ? food.code : null); if (!f) return;
     if (!f.img && food?.img) f.img = food.img;
+    if (food?.unitLabel) f.unitLabel = food.unitLabel;
     storeFood(f); save(); toast('Product opgeslagen');
     if (fromFoodsTab) { closeAll(); render(); } else openPortion(S.foods[f.code], entry);
   };
@@ -767,10 +799,10 @@ function openFoodEditor(food, { fromScan = false, entry = null } = {}) {
 }
 function quickForm(n) {
   return `<div class="grid2"><label class="f"><span>Omschrijving</span><input id="qName" value="${esc(n.name || '')}" placeholder="bv. Restaurant"></label>
-    <label class="f"><span>kcal *</span><input id="qK" inputmode="decimal" value="${n.kcal ?? ''}"></label></div>
-    <div class="grid3"><label class="f"><span>Eiwit g</span><input id="qP" inputmode="decimal" value="${n.p || ''}"></label>
-    <label class="f"><span>Koolh. g</span><input id="qC" inputmode="decimal" value="${n.c || ''}"></label>
-    <label class="f"><span>Vet g</span><input id="qF" inputmode="decimal" value="${n.f || ''}"></label></div>`;
+    <label class="f"><span>kcal *</span><input id="qK" inputmode="decimal" value="${esc(n.kcal ?? '')}"></label></div>
+    <div class="grid3"><label class="f"><span>Eiwit g</span><input id="qP" inputmode="decimal" value="${esc(n.p || '')}"></label>
+    <label class="f"><span>Koolh. g</span><input id="qC" inputmode="decimal" value="${esc(n.c || '')}"></label>
+    <label class="f"><span>Vet g</span><input id="qF" inputmode="decimal" value="${esc(n.f || '')}"></label></div>`;
 }
 function openQuickEdit(entry) {
   openSheet(`<div class="sheet-head"><button class="icon" data-close>✕</button><h2>Snel toegevoegd</h2></div>
@@ -780,17 +812,22 @@ function openQuickEdit(entry) {
       <button class="primary addbig" id="ok">Opslaan</button>
       <div class="actions"><button class="danger" id="del">Verwijderen</button></div></div></div>`);
   $('#ok').onclick = () => { sheetState.meal = $('#qMeal').value; saveQuick(entry); };
-  $('#del').onclick = () => { removeEntry(entry.id); closeAll(); render(); toast('Verwijderd'); };
+  $('#del').onclick = () => {
+    const copy = structuredClone(entry), d = day;
+    removeEntry(entry.id, d); closeAll(); render();
+    toast('Verwijderd', { label: 'Ongedaan', fn: () => { (S.diary[d] ||= []).push(copy); save(); render(); } });
+  };
 }
 function saveQuick(entry) {
   const kcal = num($('#qK').value);
   if (kcal == null) return toast('Vul calorieën in');
-  const e = entry || { id: uid() };
+  const e = entry || { id: uid() }, d = day, isNew = !entry;
   Object.assign(e, { meal: sheetState.meal, key: null, name: $('#qName').value.trim() || 'Snel toegevoegd', brand: '', unit: 'quick', amount: 1, grams: 0,
     n: { ...emptyN(), kcal, p: num($('#qP').value) || 0, c: num($('#qC').value) || 0, f: num($('#qF').value) || 0 } });
-  if (!entry) (S.diary[day] ||= []).push(e);
+  if (isNew) (S.diary[d] ||= []).push(e);
   save(); closeAll(); if (tab !== 'diary') setTab('diary'); else render();
-  toast(`✓ ${e.name} · ${r0(kcal)} kcal`);
+  if (isNew) toast(`✓ ${e.name} · ${r0(kcal)} kcal · ${r0(e.n.p)} g eiwit`, { label: 'Ongedaan', fn: () => { removeEntry(e.id, d); render(); } });
+  else toast('Opgeslagen');
 }
 
 // ---------- overzicht (week | milieu) ----------
@@ -993,7 +1030,9 @@ function renderMilieu() {
     <section class="card">
       <div class="row" style="justify-content:space-between"><h3>Vandaag</h3><small>vergeleken met ${ref.label} · <button class="link" data-tab-go="settings" style="padding:0">wijzig</button></small></div>
       ${(S.diary[today()] || []).length ? `<div class="co2big"><b>${kgFmt(td.total)}</b> kg CO₂</div>
-        ${co2Meter(td.total, ref.total, true)}<p class="co2pct ${td.total > ref.total ? 'neg' : 'ok'}">${pctTxt(td.total, ref.total)}</p>`
+        ${co2Meter(td.total, ref.total, true)}<p class="co2pct ${td.total > ref.total ? 'neg' : 'ok'}">${pctTxt(td.total, ref.total)}</p>
+        ${td.est > 0.005 ? `<p class="muted" style="font-size:12px">${Math.round(td.estShare * 100)}% van je calorieën is geschat op basis van je eigen gemiddelde.</p>` : ''}
+        ${rate == null && td.kcalU > 0 ? '<p class="muted" style="font-size:12px">Nog te weinig gekoppeld eten om eten zonder koppeling te schatten.</p>' : ''}`
         : '<p class="muted">Nog niets gelogd vandaag.</p>'}
     </section>
     <section class="card"><h3>Gemiddeld per dag · afgelopen 7 dagen</h3>
@@ -1034,7 +1073,7 @@ function renderFoods() {
     <section class="card">
       ${head('meals', '🍽 Mijn maaltijden', meals.length, '<button class="ghost" data-newmeal aria-label="Nieuwe maaltijd">+ Nieuw</button>')}
       ${!open('meals') ? '' : meals.length ? `<ul class="list">${meals.map(m => { const n = mealNutr(m); return `
-        <li data-mealedit="${m.id}"><span class="memoji">${m.emoji}</span><div class="grow"><b>${esc(m.name)}</b>
+        <li data-mealedit="${esc(m.id)}"><span class="memoji">${esc(m.emoji)}</span><div class="grow"><b>${esc(m.name)}</b>
         <small>${mealSub(m)}${m.useCount ? ' · ' + m.useCount + '× gelogd' : ''}</small></div>${kc(n.kcal, n.p)}</li>`; }).join('')}</ul>`
         : `<p class="muted" style="margin:8px 0 0">${words.length ? 'Geen maaltijden gevonden.' : 'Nog geen maaltijden. Maak er een aan, of tik in je dagboek op “💾 Bewaar als maaltijd”.'}</p>`}
     </section>
@@ -1057,16 +1096,16 @@ function renderSettings() {
   const days = Object.keys(S.diary).length;
   view.innerHTML = `
     <section class="card"><h3 style="margin-bottom:10px">Doelen</h3>
-      <label class="f"><span>Calorieën (kcal per dag)</span><input id="sK" inputmode="numeric" value="${s.kcal}"></label>
+      <label class="f"><span>Calorieën (kcal per dag)</span><input id="sK" inputmode="numeric" value="${esc(s.kcal)}"></label>
       <div class="grid3">
-        <label class="f"><span style="color:var(--p)">Eiwit (g)</span><input id="sP" inputmode="numeric" value="${s.p}"></label>
-        <label class="f"><span style="color:var(--c)">Koolh. (g)</span><input id="sC" inputmode="numeric" value="${s.c}"></label>
-        <label class="f"><span style="color:var(--f)">Vet (g)</span><input id="sF" inputmode="numeric" value="${s.f}"></label>
+        <label class="f"><span style="color:var(--p)">Eiwit (g)</span><input id="sP" inputmode="numeric" value="${esc(s.p)}"></label>
+        <label class="f"><span style="color:var(--c)">Koolh. (g)</span><input id="sC" inputmode="numeric" value="${esc(s.c)}"></label>
+        <label class="f"><span style="color:var(--f)">Vet (g)</span><input id="sF" inputmode="numeric" value="${esc(s.f)}"></label>
       </div>
       <p class="muted" id="gHint" style="margin:0 0 10px;font-size:13px"></p>
       <div class="grid2">
-        <label class="f"><span>Waterdoel (ml)</span><input id="sWg" inputmode="numeric" value="${s.waterGoal}"></label>
-        <label class="f"><span>Glas (ml)</span><input id="sGl" inputmode="numeric" value="${s.glass}"></label>
+        <label class="f"><span>Waterdoel (ml)</span><input id="sWg" inputmode="numeric" value="${esc(s.waterGoal)}"></label>
+        <label class="f"><span>Glas (ml)</span><input id="sGl" inputmode="numeric" value="${esc(s.glass)}"></label>
       </div>
       <button class="primary addbig" id="sSave">Opslaan</button></section>
     <section class="card"><h3 style="margin-bottom:10px">Calorieën berekenen</h3>
@@ -1074,7 +1113,7 @@ function renderSettings() {
         <label class="f"><span>Geslacht</span><select id="cSex"><option value="m">Man</option><option value="v">Vrouw</option></select></label>
         <label class="f"><span>Leeftijd</span><input id="cAge" inputmode="numeric"></label>
         <label class="f"><span>Lengte (cm)</span><input id="cH" inputmode="numeric"></label>
-        <label class="f"><span>Gewicht (kg)</span><input id="cW" inputmode="decimal" value="${s.weight}"></label>
+        <label class="f"><span>Gewicht (kg)</span><input id="cW" inputmode="decimal" value="${esc(s.weight)}"></label>
       </div>
       <div class="grid2">
         <label class="f"><span>Activiteit</span><select id="cAct"><option value="1.375">Licht (1-2× trainen)</option>
@@ -1087,7 +1126,7 @@ function renderSettings() {
       <p class="muted" style="margin:0 0 10px;font-size:13px">Om je voetafdruk te vergelijken met mensen van jouw geslacht en leeftijd.</p>
       <div class="grid2"><label class="f"><span>Geslacht</span><select id="sSex"><option value="">–</option>
         <option value="m" ${S.profile?.sex === 'm' ? 'selected' : ''}>Man</option><option value="v" ${S.profile?.sex === 'v' ? 'selected' : ''}>Vrouw</option></select></label>
-      <label class="f"><span>Geboortejaar</span><input id="sYear" inputmode="numeric" value="${S.profile?.birthYear || ''}"></label></div></section>
+      <label class="f"><span>Geboortejaar</span><input id="sYear" inputmode="numeric" value="${esc(S.profile?.birthYear || '')}"></label></div></section>
     <section class="card"><h3 style="margin-bottom:6px">Feestjes</h3>
       <label class="row" style="justify-content:space-between"><span>Geluid bij confetti</span>
         <input type="checkbox" id="sSound" ${s.sound ? 'checked' : ''} style="width:auto;flex:0 0 auto;transform:scale(1.4)"></label>
@@ -1145,12 +1184,12 @@ function renderSettings() {
     const file = e.target.files[0]; if (!file) return;
     try {
       const j = JSON.parse(await file.text());
-      if (!j.diary || !j.foods) throw 0;
+      if (!j || typeof j !== 'object' || Array.isArray(j)) throw 0;
       if (!confirm('Alle huidige gegevens vervangen door deze back-up?')) return;
       S = fromData(j);
       save(); render(); toast('Back-up teruggezet');
     } catch { toast('Ongeldig back-upbestand'); }
-    e.target.value = '';
+    finally { e.target.value = ''; }
   };
 }
 
@@ -1167,33 +1206,33 @@ function mealNutr(m, mult = 1, parts = m.parts) {
   if (m.kind === 'totals') { const n = emptyN(); for (const k in n) n[k] = r1((m.n?.[k] || 0) * mult); return n; }
   return sumN((parts || []).filter(p => !p.off).map(p => partNutr(p, mult)));
 }
-const partLabel = p => p.food.fixed ? `${r1(p.amount)}×`
-  : p.unit === 'serving' ? `${r1(p.amount)}× portie (${r0(p.amount * p.food.servingG)} ${p.food.unitLabel || 'g'})` : `${r1(p.amount)} ${p.food.unitLabel || 'g'}`;
+const partLabel = p => esc(p.food.fixed ? `${r1(p.amount)}×`
+  : p.unit === 'serving' ? `${r1(p.amount)}× portie (${r0(p.amount * p.food.servingG)} ${p.food.unitLabel || 'g'})` : `${r1(p.amount)} ${p.food.unitLabel || 'g'}`);
 const mealSub = m => m.kind === 'totals' ? 'vaste waarden' : `${m.parts.length} onderde${m.parts.length === 1 ? 'el' : 'len'}`;
 const entryAsMeal = e => ({ id: e.mealId, name: e.name, emoji: e.emoji, kind: e.mtype, n: e.base, parts: e.parts || [] });
 
 function sortedMeals(slot) {
   const cnt = {};
-  for (const [d, list] of Object.entries(S.diary)) if (d >= addDays(today(), -60))
+  for (const [d, list] of Object.entries(S.diary)) if (d >= addDays(today(), -60) && d <= today())
     for (const e of list) if (e.kind === 'meal' && e.meal === slot) cnt[e.mealId] = (cnt[e.mealId] || 0) + 1;
   return Object.values(S.meals || {}).sort((a, b) => (cnt[b.id] || 0) - (cnt[a.id] || 0) || (b.useCount || 0) - (a.useCount || 0) || a.name.localeCompare(b.name, 'nl'));
 }
 function mealSection(meals) {
   if (!meals.length) return '';
   return `<p class="sec-title">🍽 Mijn maaltijden</p><ul class="list">${meals.map(m => { const n = mealNutr(m); return `
-    <li data-mpick="${m.id}"><span class="memoji">${m.emoji}</span><div class="grow"><b>${esc(m.name)}</b><small>${mealSub(m)}</small></div>
+    <li data-mpick="${esc(m.id)}"><span class="memoji">${esc(m.emoji)}</span><div class="grow"><b>${esc(m.name)}</b><small>${mealSub(m)}</small></div>
     <span class="kc">${r0(n.kcal)}<small>${r0(n.p)} g eiwit</small></span>
-    <button class="plus" data-mplus="${m.id}" aria-label="Direct toevoegen">+</button></li>`; }).join('')}</ul>`;
+    <button class="plus" data-mplus="${esc(m.id)}" aria-label="Direct toevoegen">+</button></li>`; }).join('')}</ul>`;
 }
 function mealEntryRow(e) {
   const open = expandedMeals.has(e.id);
   const sub = `${r1(e.mult)}×` + (e.mtype === 'compose' ? ` · ${e.parts.length} onderde${e.parts.length === 1 ? 'el' : 'len'}` : '');
-  return `<li data-entry="${e.id}" class="mealrow"><span class="memoji">${e.emoji || '🍽'}</span><div class="grow"><b>${esc(e.name)}</b>
+  return `<li data-entry="${esc(e.id)}" class="mealrow"><span class="memoji">${esc(e.emoji || '🍽')}</span><div class="grow"><b>${esc(e.name)}</b>
       <small>${sub} ${open ? '▾' : '▸'}</small></div><span class="kc">${r0(e.n?.kcal)}<small>${r0(e.n?.p)} g eiwit</small></span></li>
     ${open ? `<li class="subparts"><div>${e.mtype === 'compose' ? e.parts.map(p => { const n = partNutr(p, e.mult); return `
       <div class="sp"><span>${esc(p.food.name)} <small>${partLabel({ ...p, amount: (num(p.amount) || 0) * e.mult })}</small></span><small>${r0(n.kcal)} kcal · ${r0(n.p)} g</small></div>`; }).join('')
       : `<div class="sp"><span>Vaste waarden × ${r1(e.mult)}</span><small>${r0(e.n.c)} g koolh · ${r0(e.n.f)} g vet</small></div>`}
-      <button class="link" data-medit="${e.id}">✎ Aanpassen</button></div></li>` : ''}`;
+      <button class="link" data-medit="${esc(e.id)}">✎ Aanpassen</button></div></li>` : ''}`;
 }
 function mealEntryData(m, mult, parts) {
   const ps = m.kind === 'compose' ? parts.filter(p => !p.off).map(p => ({ food: p.food, unit: p.unit, amount: num(p.amount) || 0 })) : [];
@@ -1209,9 +1248,10 @@ function addMealEntry(m, { meal, mult = 1, parts = m.parts }) {
 }
 function quickAddMeal(m, meal) {
   if (!m) return;
+  const d = day;
   const e = addMealEntry(m, { meal });
   closeAll(); if (tab !== 'diary') setTab('diary'); else render();
-  toast(`✓ ${m.emoji} ${m.name} · ${r0(e.n.kcal)} kcal · ${r0(e.n.p)} g eiwit`, { label: 'Ongedaan', fn: () => { removeEntry(e.id); render(); } });
+  toast(`✓ ${m.emoji} ${m.name} · ${r0(e.n.kcal)} kcal · ${r0(e.n.p)} g eiwit`, { label: 'Ongedaan', fn: () => { removeEntry(e.id, d); render(); } });
 }
 
 // Toevoegen/aanpassen: hoeveelheid (×) en per onderdeel, alleen voor deze keer
@@ -1223,7 +1263,7 @@ function openMealAdd(m, entry = null) {
   const saved = S.meals[m.id];
   openSheet(`
     <div class="sheet-head">${entry ? '<button class="icon" data-close aria-label="Sluiten">✕</button>' : '<button class="icon" id="back" aria-label="Terug">←</button>'}
-      <h2>${m.emoji} ${esc(m.name)}</h2></div>
+      <h2>${esc(m.emoji)} ${esc(m.name)}</h2></div>
     <div class="sheet-body"><div class="card">
       <div class="live" id="mlive"></div>
       <label class="f"><span>Hoeveelheid (× de maaltijd)</span><input id="mMult" type="number" inputmode="decimal" step="any" min="0" value="${mult}"></label>
@@ -1263,9 +1303,10 @@ function openMealAdd(m, entry = null) {
       Object.assign(entry, mealEntryData(m, mult, parts), { meal });
       save(); closeAll(); render(); toast('Opgeslagen');
     } else {
+      const d = day;
       const e = addMealEntry(m, { meal, mult, parts });
       closeAll(); if (tab !== 'diary') setTab('diary'); else render();
-      toast(`✓ ${m.emoji} ${m.name} · ${r0(e.n.kcal)} kcal · ${r0(e.n.p)} g eiwit`, { label: 'Ongedaan', fn: () => { removeEntry(e.id); render(); } });
+      toast(`✓ ${m.emoji} ${m.name} · ${r0(e.n.kcal)} kcal · ${r0(e.n.p)} g eiwit`, { label: 'Ongedaan', fn: () => { removeEntry(e.id, d); render(); } });
     }
   };
 }
@@ -1296,7 +1337,7 @@ function openMealEditor(meal, { after = 'add', parts = null } = {}) {
 function renderBuilder() {
   const b = sheetState.builder;
   b.picking = false;
-  const inp = (id, label, val) => `<label class="f"><span>${label}</span><input id="${id}" inputmode="decimal" value="${val ?? ''}"></label>`;
+  const inp = (id, label, val) => `<label class="f"><span>${label}</span><input id="${id}" inputmode="decimal" value="${esc(val ?? '')}"></label>`;
   openSheet(`
     <div class="sheet-head"><button class="icon" id="bBack" aria-label="Terug">${b.after === 'add' ? '←' : '✕'}</button>
       <h2>${b.isNew ? 'Nieuwe maaltijd' : 'Maaltijd bewerken'}</h2></div>
@@ -1413,7 +1454,8 @@ function saveMealFromDiary(slot) {
 function mealShareUrl(m) {
   const data = { v: 1, name: m.name, emoji: m.emoji, kind: m.kind, n: m.kind === 'totals' ? m.n : undefined,
     parts: m.kind === 'compose' ? m.parts.map(p => ({ f: [p.food.name, p.food.brand || '', p.food.per100.kcal, p.food.per100.p, p.food.per100.c, p.food.per100.f,
-      p.food.per100.fib || 0, p.food.per100.sug || 0, p.food.servingG || 0, p.food.fixed ? 1 : 0, p.food.code || ''], u: p.unit === 'serving' ? 1 : 0, a: p.amount })) : undefined };
+      p.food.per100.fib || 0, p.food.per100.sug || 0, p.food.servingG || 0, p.food.fixed ? 1 : 0, p.food.code || '',
+      p.food.per100.salt || 0, p.food.unitLabel || ''], u: p.unit === 'serving' ? 1 : 0, a: p.amount })) : undefined };
   const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(data)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   return location.origin + location.pathname + '#m=' + b64;
 }
@@ -1438,8 +1480,8 @@ function checkImport() {
     if (m.kind === 'totals') m.n = { ...emptyN(), kcal: n(d.n?.kcal), p: n(d.n?.p), c: n(d.n?.c), f: n(d.n?.f) };
     else m.parts = (d.parts || []).slice(0, 40).map(p => {
       const f = p.f || [];
-      return { food: { code: s(f[10]) || 'i_' + uid(), name: s(f[0]), brand: s(f[1]), per100: { ...emptyN(), kcal: n(f[2]), p: n(f[3]), c: n(f[4]), f: n(f[5]), fib: n(f[6]), sug: n(f[7]) },
-        servingG: n(f[8]) || null, ...(f[9] ? { fixed: 1 } : {}) }, unit: p.u ? 'serving' : 'g', amount: n(p.a) };
+      return { food: { code: s(f[10]) || 'i_' + uid(), name: s(f[0]), brand: s(f[1]), per100: { ...emptyN(), kcal: n(f[2]), p: n(f[3]), c: n(f[4]), f: n(f[5]), fib: n(f[6]), sug: n(f[7]), salt: n(f[11]) },
+        servingG: n(f[8]) || null, ...(f[9] ? { fixed: 1 } : {}), ...(f[12] === 'ml' ? { unitLabel: 'ml' } : {}) }, unit: p.u ? 'serving' : 'g', amount: n(p.a) };
     }).filter(p => p.food.name);
     if (m.kind === 'compose' && !m.parts.length) throw 0;
   } catch { return toast('Deze maaltijdlink is ongeldig'); }
@@ -1447,7 +1489,7 @@ function checkImport() {
   sheetState = { meal: guessMeal(), tab: 'quick' };
   openSheet(`<div class="sheet-head"><button class="icon" data-close aria-label="Sluiten">✕</button><h2>Maaltijd ontvangen</h2></div>
     <div class="sheet-body"><div class="card">
-      <div class="prod"><span style="font-size:44px">${m.emoji}</span><div><h3>${esc(m.name)}</h3><small>${mealSub(m)}</small></div></div>
+      <div class="prod"><span style="font-size:44px">${esc(m.emoji)}</span><div><h3>${esc(m.name)}</h3><small>${mealSub(m)}</small></div></div>
       <div class="live"><div class="kcal"><b>${r0(tot.kcal)}</b><small>kcal</small></div><div class="p"><b>${r1(tot.p)}</b><small>eiwit g</small></div>
         <div><b>${r1(tot.c)}</b><small>koolh. g</small></div><div><b>${r1(tot.f)}</b><small>vet g</small></div></div>
       ${m.parts.length ? `<ul class="list">${m.parts.map(p => `<li><div class="grow"><b>${esc(p.food.name)}</b><small>${partLabel(p)}</small></div></li>`).join('')}</ul>` : ''}
@@ -1527,6 +1569,7 @@ function nextCelebration() {
   setTimeout(() => { b.classList.remove('show'); setTimeout(() => { b.remove(); nextCelebration(); }, 350); }, 2300);
 }
 function confetti() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const cv = document.createElement('canvas');
   cv.className = 'confetti';
   const dpr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
@@ -1637,11 +1680,13 @@ function nieuwjaarIfNeeded() {
   if (feestTest === 'nieuwjaar' && window.__nyShown) return false;
   window.__nyShown = true;
   if (feestTest !== 'nieuwjaar') { S.nyDone = jaar; save(); }
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   vuurwerk();
-  setTimeout(() => celebrate('🎆', `Gelukkig nieuwjaar ${jaar}!`, 'Op een gezond en sterk jaar 🥂'), 1200);
+  setTimeout(() => celebrate('🎆', `Gelukkig nieuwjaar ${jaar}!`, 'Op een gezond en sterk jaar 🥂'), reduced ? 0 : 7000);
   return true;
 }
 function vuurwerk(duur = 7000) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const cv = document.createElement('canvas');
   cv.className = 'confetti';
   const dpr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
@@ -1666,7 +1711,7 @@ function vuurwerk(duur = 7000) {
   let nextLaunch = 0;
   (function frame(now) {
     const el = now - t0;
-    if (el < duur && el >= nextLaunch) { launch(); if (Math.random() < 0.35) launch(); nextLaunch = el + 280 + Math.random() * 450; }
+    if (el < duur - 1200 && el >= nextLaunch) { launch(); if (Math.random() < 0.35) launch(); nextLaunch = el + 280 + Math.random() * 450; }
     // vorige frame laten vervagen → staartjes
     ctx.globalCompositeOperation = 'destination-out';
     ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.fillRect(0, 0, W, H);
@@ -1685,7 +1730,7 @@ function vuurwerk(duur = 7000) {
       ctx.beginPath(); ctx.arc(p.x, p.y, 2, 0, 7); ctx.fill();
     }
     ctx.globalAlpha = 1;
-    if (el < duur || rockets.length || sparks.length) requestAnimationFrame(frame); else cv.remove();
+    if (el < duur) requestAnimationFrame(frame); else cv.remove();
   })(t0);
 }
 
@@ -1712,6 +1757,7 @@ function playChime() {
 const NEWS_LOG = [
   ['1.5', [['🍽', 'Vaste maaltijden'], ['🔥', 'Streak & feestjes'], ['💬', 'Quote van de dag'], ['🔍', 'Offline zoeken in 146.000+ producten'], ['🥫', 'Vernieuwd Producten-tabblad']]],
   ['1.6', [['🌍', 'Milieudashboard: jouw CO₂ vs gemiddeld'], ['📊', 'Week heet nu Overzicht']]],
+  ['1.6.3', [['✓', 'Strengere barcode- en back-upcontrole'], ['↗', 'Maaltijdlinks behouden zout en ml'], ['↺', 'Ongedaan maken werkt nu overal']]],
 ];
 const NEWS_ID = NEWS_LOG.at(-1)[0];
 const newsSince = seen => NEWS_LOG.filter(([id]) => !seen || id.localeCompare(seen, undefined, { numeric: true }) > 0).flatMap(([, items]) => items);
@@ -1756,20 +1802,20 @@ const QUOTES = [
   ['Geen zin? Begin met vijf minuten. Meestal blijf je.'],
   ['Je toekomstige ik bedankt je voor wat je vandaag doet.'],
   ['Trots zijn mag. Vandaag weer gaan ook.'],
-  ['Small daily wins add up to big results.'],
-  ['Consistency beats intensity.'],
-  ['Show up. Log it. Repeat.'],
-  ['Discipline is choosing what you want most over what you want now.'],
-  ['The best workout is the one you actually do.'],
-  ['Progress is progress, no matter how small.'],
-  ['Eat like you train: with purpose.'],
-  ['You don\'t have to be extreme, just consistent.'],
-  ['Every rep counts. So does every meal.'],
-  ['Your only competition is who you were yesterday.'],
-  ['Strong is built one day at a time.'],
-  ['Don\'t wish for it. Work for it.'],
-  ['Hit your protein, then hit the weights.'],
-  ['Fall down seven times, stand up eight.', 'Japans spreekwoord'],
+  ['Kleine dagelijkse overwinningen leveren grote resultaten op.'],
+  ['Consistentie wint van intensiteit.'],
+  ['Kom opdagen. Log het. Herhaal.'],
+  ['Discipline is kiezen wat je het liefst wilt boven wat je nu wilt.'],
+  ['De beste training is diegene die je echt doet.'],
+  ['Vooruitgang is vooruitgang, hoe klein ook.'],
+  ['Eet zoals je traint: met een doel.'],
+  ['Je hoeft niet extreem te doen, alleen consistent.'],
+  ['Elke herhaling telt. Elke maaltijd ook.'],
+  ['Je enige concurrent is wie je gisteren was.'],
+  ['Kracht bouw je dag voor dag op.'],
+  ['Wens er niet naar. Werk ervoor.'],
+  ['Haal eerst je eiwit, dan de gewichten.'],
+  ['Val je zeven keer, sta dan acht keer op.', 'Japans spreekwoord'],
   ['Oefening baart kunst.', 'Spreekwoord'],
   ['Aanhouder wint.', 'Spreekwoord'],
   ['Al doende leert men.', 'Spreekwoord'],
@@ -1777,25 +1823,25 @@ const QUOTES = [
   ['Rome is ook niet in één dag gebouwd.', 'Spreekwoord'],
   ['Elk nadeel heb z\'n voordeel.', 'Johan Cruijff'],
   ['Je gaat het pas zien als je het doorhebt.', 'Johan Cruijff'],
-  ['You miss 100% of the shots you don\'t take.', 'Wayne Gretzky'],
-  ['I\'ve failed over and over and over again in my life. And that is why I succeed.', 'Michael Jordan'],
-  ['Hard work beats talent when talent doesn\'t work hard.', 'Tim Notke'],
-  ['No great thing is created suddenly.', 'Epictetus'],
-  ['A journey of a thousand miles begins with a single step.', 'Laozi'],
-  ['The only way of discovering the limits of the possible is to venture a little way past them into the impossible.', 'Arthur C. Clarke'],
-  ['We are what we repeatedly do. Excellence, then, is not an act, but a habit.', 'Will Durant'],
+  ['Je mist 100% van de schoten die je niet neemt.', 'Wayne Gretzky'],
+  ['Ik heb in mijn leven steeds opnieuw gefaald. Daarom boek ik succes.', 'Michael Jordan'],
+  ['Hard werken wint van talent wanneer talent niet hard werkt.', 'Tim Notke'],
+  ['Niets groots ontstaat plotseling.', 'Epictetus'],
+  ['Een reis van duizend mijl begint met één stap.', 'Laozi'],
+  ['De enige manier om de grenzen van het mogelijke te ontdekken is er een beetje overheen gaan.', 'Arthur C. Clarke'],
+  ['We zijn wat we herhaaldelijk doen. Uitmuntendheid is dan ook geen actie, maar een gewoonte.', 'Will Durant'],
   ['Mijn dieet gaat prima. Ik ben alleen nog niet begonnen.'],
   ['Kip, rijst, broccoli. Kip, rijst, broccoli. Kip… je snapt het.'],
   ['Eiwitshake: technisch gezien ook een toetje.'],
   ['Calorieën in het weekend tellen ook. Helaas.'],
   ['Spierpijn is gewoon je lichaam dat zegt: goed bezig.'],
-  ['Leg day overslaan is geen strategie.'],
+  ['Beendag overslaan is geen strategie.'],
   ['Wie zijn kwark niet eert, is de gains niet weerd.'],
   ['Ja, ook dat ene koekje telt. Log het maar.'],
-  ['Abs are made in the kitchen. Snacks too, unfortunately.'],
-  ['I run because the fridge chases me.'],
-  ['Protein first. Questions later.'],
-  ['My favourite exercise? A cross between a lunge and a crunch. I call it lunch.'],
+  ['Abs maak je in de keuken. Helaas geldt dat ook voor snacks.'],
+  ['Ik hardloop omdat de koelkast me achtervolgt.'],
+  ['Eerst eiwit. Vragen later.'],
+  ['Mijn favoriete oefening? Een combinatie van een lunge en een crunch. Ik noem het lunch.'],
 ];
 function showQuoteIfNeeded() {
   const t = today();
@@ -1822,9 +1868,9 @@ render();
 checkImport();
 addEventListener('hashchange', checkImport);
 setTimeout(loadDb, 400);
-setTimeout(loadMilieu, 200);
+setTimeout(loadMilieu, 400);
 planSlee(feestTest === 'kerst' ? 2000 : 15000 + Math.random() * 30000); // eerste vlucht kort na het openen
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => { });
+if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('./sw.js').catch(() => { });
 // dag wisselt om middernacht terwijl de app open staat
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;

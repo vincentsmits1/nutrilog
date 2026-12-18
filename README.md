@@ -43,6 +43,7 @@ GitHub Pages zet de nieuwe versie binnen 1-2 minuten online; de app haalt hem op
 
 ## Lokaal testen op de PC
 ```
+node --test tools/app.test.js tools/sw.test.js
 python -m http.server 5176
 ```
 en open http://localhost:5176 (de camera werkt alleen op localhost of https).
