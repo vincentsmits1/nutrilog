@@ -552,6 +552,8 @@ async function startFallback() {
   try {
     if (!window.Html5Qrcode) await new Promise((res, rej) => {
       const s = document.createElement('script');
+      // integrity: de browser weigert het script als het ooit afwijkt van deze versie
+      s.integrity = 'sha384-c9d8RFSL+u3exBOJ4Yp3HUJXS4znl9f+z66d1y54ig+ea249SpqR+w1wyvXz/lk+'; s.crossOrigin = 'anonymous';
       s.src = 'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js'; s.onload = res; s.onerror = rej;
       document.head.appendChild(s);
     });
