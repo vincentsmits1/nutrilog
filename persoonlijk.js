@@ -110,10 +110,14 @@ window.Persoonlijk = (() => {
   }
 
   // ---------- instellingen ----------
-  let alleDagen = false;
+  let alleDagen = false, wachtwoord = ''; // wachtwoord alleen in het geheugen
+  const geheim = k => {
+    let rol = ''; try { rol = JSON.parse(atob(k.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).role; } catch { /* nieuw soort sleutel */ }
+    return k.startsWith('sb_secret_') || rol === 'service_role';
+  };
   function instellingen() {
     if (!P.aan) return;
-    const dagen = Object.keys(P.metingen).sort().reverse(), y = P.sync, toon = alleDagen ? dagen : dagen.slice(0, 7);
+    const dagen = Object.keys(P.metingen).sort().reverse(), y = P.sync, c = { ...y, ...P.concept }, toon = alleDagen ? dagen : dagen.slice(0, 7);
     const el = document.createElement('div');
     el.innerHTML = `
       <section class="card" id="pmKaart"><h3 style="margin-bottom:6px">Mijn metingen</h3>
@@ -124,9 +128,9 @@ window.Persoonlijk = (() => {
         ${dagen.length ? '<button class="link" id="pmCsv">Metingen opslaan als bestand</button>' : ''}</section>
       <section class="card" id="pmKoppel"><h3 style="margin-bottom:6px">Koppeling</h3><p class="muted" style="margin:0 0 10px;font-size:13px" id="pmStatus"></p>
         ${y.refresh ? '<div class="row"><button class="ghost" id="pmSync">Nu versturen</button><button class="ghost" id="pmUit">Uitloggen</button></div>' : `
-        <label class="f"><span>Supabase-adres</span><input id="pmUrl" inputmode="url" autocomplete="off" autocapitalize="off" value="${esc(y.url)}" placeholder="https://….supabase.co"></label>
-        <label class="f"><span>Publieke sleutel</span><input id="pmKey" autocomplete="off" autocapitalize="off" value="${esc(y.sleutel)}" placeholder="sb_publishable_…"></label>
-        <label class="f"><span>E-mail</span><input id="pmMail" type="email" autocomplete="username" value="${esc(y.email)}"></label>
+        <label class="f"><span>Supabase-adres</span><input id="pmUrl" inputmode="url" autocomplete="off" autocapitalize="off" value="${esc(c.url)}" placeholder="https://….supabase.co"></label>
+        <label class="f"><span>Publieke sleutel</span><input id="pmKey" autocomplete="off" autocapitalize="off" value="${esc(c.sleutel)}" placeholder="sb_publishable_…"></label>
+        <label class="f"><span>E-mail</span><input id="pmMail" type="email" autocomplete="username" value="${esc(c.email)}"></label>
         <label class="f"><span>Wachtwoord</span><input id="pmPw" type="password" autocomplete="current-password"></label>
         <button class="primary addbig" id="pmLogin">Inloggen</button>`}
         <button class="link muted" id="pmStop">Persoonlijke stand uitzetten</button></section>`;
@@ -140,10 +144,20 @@ window.Persoonlijk = (() => {
     klik('pmCsv', exporteer);
     klik('pmSync', async () => { toast('Versturen…'); await sync(true); toast(P.sync.fout || 'Alles is verstuurd'); });
     klik('pmUit', () => { wijzig(p => { p.sync.refresh = ''; p.sync.fout = null; }); toegang = null; render(); });
+    // Ingevulde velden onthouden: het scherm wordt opnieuw getekend als je uit een andere app of tab terugkomt
+    if ($('#pmPw')) {
+      $('#pmPw').value = wachtwoord;
+      $('#pmPw').oninput = e => { wachtwoord = e.target.value; };
+      for (const [id, k] of [['pmUrl', 'url'], ['pmKey', 'sleutel'], ['pmMail', 'email']]) $('#' + id).oninput = e => {
+        const v = e.target.value.trim();
+        if (k !== 'sleutel' || !geheim(v)) wijzig(p => { p.concept = { ...p.concept, [k]: v }; });
+      };
+    }
     klik('pmLogin', async () => {
       const b = $('#pmLogin'); b.disabled = true;
       const fout = await inloggen($('#pmUrl').value, $('#pmKey').value, $('#pmMail').value, $('#pmPw').value);
       if (fout) { b.disabled = false; return toast(fout); }
+      wachtwoord = ''; wijzig(p => { delete p.concept; });
       render(); toast('Ingelogd'); sync(true);
     });
     klik('pmStop', () => {
@@ -241,8 +255,7 @@ window.Persoonlijk = (() => {
     let u; try { u = new URL(url.trim()); } catch { return 'Het Supabase-adres klopt niet'; }
     sleutel = sleutel.trim(); email = email.trim();
     if (u.protocol !== 'https:') return 'Het adres moet met https beginnen';
-    let rol = ''; try { rol = JSON.parse(atob(sleutel.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).role; } catch { /* nieuw soort sleutel */ }
-    if (sleutel.startsWith('sb_secret_') || rol === 'service_role') return 'Dit is een geheime sleutel. Gebruik de publieke (publishable) sleutel.';
+    if (geheim(sleutel)) return 'Dit is een geheime sleutel. Gebruik de publieke (publishable) sleutel.';
     if (!sleutel || !email || !wachtwoord) return 'Vul alle velden in';
     const y = { url: u.origin, sleutel };
     try {
