@@ -286,7 +286,7 @@ window.Persoonlijk = (() => {
     for (const d in P.metingen) metingen[d] = Object.fromEntries(VELDEN.map(([k, , , kolom]) => [kolom, P.metingen[d][k] ?? null]));
     for (const d in S.diary) if (/^\d{4}-\d\d-\d\d$/.test(d) && S.diary[d]?.length) {
       const t = totals(d);
-      voeding_dag[d] = { kcal: rond(t.kcal), eiwit_g: rond(t.p), koolhydraten_g: rond(t.c), vet_g: rond(t.f), aantal_regels: S.diary[d].length };
+      voeding_dag[d] = { kcal: rond(t.kcal), eiwit_g: rond(t.p), koolhydraten_g: rond(t.c), vet_g: rond(t.f), water_ml: Math.round(S.water[d] || 0) || null, aantal_regels: S.diary[d].length };
     }
     return { metingen, voeding_dag };
   }

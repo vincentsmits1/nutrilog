@@ -20,6 +20,7 @@ create table public.voeding_dag (
   eiwit_g numeric(6,1) not null check (eiwit_g >= 0),
   koolhydraten_g numeric(6,1) not null check (koolhydraten_g >= 0),
   vet_g numeric(6,1) not null check (vet_g >= 0),
+  water_ml integer check (water_ml between 0 and 20000),
   aantal_regels integer not null check (aantal_regels > 0),
   bijgewerkt_op timestamptz not null default now(),
   primary key (user_id, datum)
