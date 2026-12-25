@@ -47,5 +47,19 @@
   <div id="toast" class="toast"><span></span><button hidden></button></div>
 
   <script src="app.js"></script>
+  <script>
+    // persoonlijke stand: alleen laden als die op dit toestel aanstaat (of net wordt aangezet via #persoonlijk)
+    (() => {
+      const laad = () => {
+        let aan = false;
+        try { aan = JSON.parse(localStorage.getItem('nutrilog.persoonlijk.v1') || '{}').aan === true; } catch { }
+        if ((!aan && location.hash !== '#persoonlijk') || document.getElementById('pjs')) return;
+        const s = document.createElement('script');
+        s.id = 'pjs'; s.src = 'persoonlijk.js';
+        document.body.appendChild(s);
+      };
+      laad(); addEventListener('hashchange', laad);
+    })();
+  </script>
 </body>
 </html>

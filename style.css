@@ -41,7 +41,7 @@ h1, h2, h3 { margin: 0; }
 @keyframes bungel { from { transform: rotate(14deg); } to { transform: rotate(-14deg); } }
 /* vliegende arreslee */
 .slee { position: fixed; left: 0; top: var(--y); width: 190px; z-index: 70; pointer-events: none;
-  animation: vlieg 9s linear forwards; filter: drop-shadow(0 3px 3px rgba(0,0,0,.3)); }
+  animation: vlieg 4.5s linear forwards; filter: drop-shadow(0 3px 3px rgba(0,0,0,.3)); }
 .slee svg { display: block; width: 100%; overflow: visible; animation: zweef 1.6s ease-in-out infinite alternate; }
 .slee .sterren { fill: #fde68a; animation: twinkle .5s ease-in-out infinite alternate; }
 .slee .rendier { animation: hop .4s ease-in-out infinite alternate; }

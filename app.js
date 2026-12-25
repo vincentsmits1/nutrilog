@@ -552,6 +552,8 @@ async function startFallback() {
   try {
     if (!window.Html5Qrcode) await new Promise((res, rej) => {
       const s = document.createElement('script');
+      // integrity: de browser weigert het script als het ooit afwijkt van deze versie
+      s.integrity = 'sha384-c9d8RFSL+u3exBOJ4Yp3HUJXS4znl9f+z66d1y54ig+ea249SpqR+w1wyvXz/lk+'; s.crossOrigin = 'anonymous';
       s.src = 'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js'; s.onload = res; s.onerror = rej;
       document.head.appendChild(s);
     });
@@ -1106,6 +1108,7 @@ function renderSettings() {
       ? ` <span class="neg">(${diff > 0 ? '+' : ''}${diff} t.o.v. je calorieëndoel)</span>` : ' ✓');
   };
   ['sK', 'sP', 'sC', 'sF'].forEach(id => $('#' + id).oninput = hint); hint();
+  window.Persoonlijk?.instellingen(); // alleen in de persoonlijke stand
   const saveProfile = () => {
     const sex = $('#sSex').value, y = Math.round(num($('#sYear').value) || 0), cy = new Date().getFullYear();
     if (!sex || y < cy - 100 || y > cy - 1) return; // pas opslaan als beide geldig zijn
@@ -1487,6 +1490,7 @@ function afterRender() {
   updateKerstlampjes();
   if ($('#quote') || $('#news')) return; // eerst de ochtendquote / het nieuws wegtikken
   if (showNewsIfNeeded()) return;
+  if (window.Persoonlijk?.vraag()) return; // alleen in de persoonlijke stand
   if (nieuwjaarIfNeeded()) return;
   S.cel ||= { ms: MILESTONES.filter(m => m <= st.streak).pop() || 0, fz: st.used.slice() }; // eerste keer: niets met terugwerkende kracht vieren
   const t = today(), c = S.cel, done = (c[t] ||= {});
