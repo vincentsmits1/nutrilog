@@ -109,6 +109,49 @@ window.Persoonlijk = (() => {
     $('#pm_' + velden[0]).focus();
   }
 
+  // ---------- gewichtsgrafiek ----------
+  const PERIODES = { '1d': 1, '7d': 7, '4w': 28, '1j': 365 };
+  let periode = '4w', terug = 0; // terug = aantal periodes terug vanaf vandaag
+  const kg = v => v.toLocaleString('nl-NL', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+  const kort = d => parseYmd(d).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', ...(d.slice(0, 4) !== today().slice(0, 4) ? { year: 'numeric' } : {}) });
+  function verschilTekst(datum) {
+    const g = P.metingen[datum].gewicht, v = vorige('gewicht', datum);
+    if (g == null || v == null) return '';
+    const n = Math.round((g - v) * 100) / 100;
+    return n ? `${kg(Math.abs(n))} kg ${n > 0 ? '↑' : '↓'}` : 'gelijk';
+  }
+  function lijn(punten, van, n) {
+    if (!punten.length) return '<p class="muted" style="text-align:center;margin:32px 0">Geen wegingen in deze periode.</p>';
+    const W = 340, H = 200, L = 32, R = 10, T = 10, B = 30, w = punten.map(p => p.v), laag = Math.min(...w), hoog = Math.max(...w);
+    const stap = [0.5, 1, 2, 5, 10, 20, 50].find(s => Math.ceil(hoog / s) - Math.floor(laag / s) <= 4);
+    const lo = Math.floor(laag / stap) * stap, hi = Math.max(Math.ceil(hoog / stap) * stap, lo + stap);
+    const dag = d => Math.round((parseYmd(d) - parseYmd(van)) / (24 * UUR)); // afronden vanwege zomertijd
+    const x = i => n === 1 ? (L + W - R) / 2 : L + 8 + i / (n - 1) * (W - L - R - 16), y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+    const xy = punten.map(p => [x(dag(p.d)).toFixed(1), y(p.v).toFixed(1), p]);
+    let raster = '';
+    for (let v = lo; v <= hi; v += stap) raster += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 3}" text-anchor="end">${nl(v)}</text>`;
+    return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gewicht per dag">${raster}
+      <polyline points="${xy.map(p => p[0] + ',' + p[1]).join(' ')}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
+      ${xy.map(([a, b, p]) => `<circle cx="${a}" cy="${b}" r="${n > 28 ? 2 : 4}" fill="var(--accent)"><title>${kort(p.d)}: ${kg(p.v)} kg</title></circle>`).join('')}
+      ${n === 1 ? '' : `<text x="${L}" y="${H - 8}">${kort(van)}</text><text x="${W - R}" y="${H - 8}" text-anchor="end">${kort(addDays(van, n - 1))}</text>`}</svg>`;
+  }
+  function grafiek() {
+    const el = $('#pmGrafiek'); if (!el) return;
+    const n = PERIODES[periode], tot = addDays(today(), -terug * n), van = addDays(tot, 1 - n);
+    const dagen = Object.keys(P.metingen).filter(d => P.metingen[d].gewicht != null).sort();
+    const punten = dagen.filter(d => d >= van && d <= tot).map(d => ({ d, v: P.metingen[d].gewicht }));
+    el.innerHTML = `<h3 style="margin-bottom:6px">Gewicht</h3>
+      <div class="seg">${Object.keys(PERIODES).map(k => `<button data-periode="${k}" class="${k === periode ? 'on' : ''}">${k}</button>`).join('')}</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin:8px 0">
+        <button class="ghost" id="pmTerug" aria-label="Vorige periode" ${dagen[0] < van ? '' : 'disabled style="visibility:hidden"'}>‹</button>
+        <b>${n === 1 ? kort(tot) : `${kort(van)} – ${kort(tot)}`}</b>
+        <button class="ghost" id="pmVerder" aria-label="Volgende periode" ${terug ? '' : 'disabled style="visibility:hidden"'}>›</button></div>
+      ${lijn(punten, van, n)}`;
+    el.querySelectorAll('[data-periode]').forEach(b => b.onclick = () => { periode = b.dataset.periode; terug = 0; grafiek(); });
+    $('#pmTerug').onclick = () => { terug++; grafiek(); };
+    $('#pmVerder').onclick = () => { terug--; grafiek(); };
+  }
+
   // ---------- instellingen ----------
   let alleDagen = false, wachtwoord = ''; // wachtwoord alleen in het geheugen
   const geheim = k => {
@@ -120,9 +163,11 @@ window.Persoonlijk = (() => {
     const dagen = Object.keys(P.metingen).sort().reverse(), y = P.sync, c = { ...y, ...P.concept }, toon = alleDagen ? dagen : dagen.slice(0, 7);
     const el = document.createElement('div');
     el.innerHTML = `
+      <section class="card" id="pmGrafiek"></section>
       <section class="card" id="pmKaart"><h3 style="margin-bottom:6px">Mijn metingen</h3>
         ${dagen.length ? `<ul class="list">${toon.map(d => `<li data-dag="${d}"><div class="grow"><b>${datumTekst(d)}</b><small>${
-          VELDEN.filter(([k]) => P.metingen[d][k] != null).map(([k, l, e]) => `${l.toLowerCase()} ${nl(P.metingen[d][k])} ${e}`).join(' · ')}</small></div></li>`).join('')}</ul>` : '<p class="muted" style="margin:0 0 10px">Nog geen metingen.</p>'}
+          VELDEN.filter(([k]) => k !== 'gewicht' && P.metingen[d][k] != null).map(([k, l, e]) => `${l.toLowerCase()} ${nl(P.metingen[d][k])} ${e}`).join(' · ')}</small></div>${
+          P.metingen[d].gewicht != null ? `<div class="kc">${kg(P.metingen[d].gewicht)} kg<small>${verschilTekst(d)}</small></div>` : ''}</li>`).join('')}</ul>` : '<p class="muted" style="margin:0 0 10px">Nog geen metingen.</p>'}
         ${dagen.length > 7 ? `<button class="link" id="pmAlle">${alleDagen ? 'Minder tonen' : `Alle ${dagen.length} dagen tonen`}</button>` : ''}
         <div class="row" style="margin-top:10px"><button class="ghost" id="pmNieuw">Toevoegen</button><button class="ghost" id="pmPlak">Oude wegingen</button></div>
         ${dagen.length ? '<button class="link" id="pmCsv">Metingen opslaan als bestand</button>' : ''}</section>
@@ -135,6 +180,7 @@ window.Persoonlijk = (() => {
         <button class="primary addbig" id="pmLogin">Inloggen</button>`}
         <button class="link muted" id="pmStop">Persoonlijke stand uitzetten</button></section>`;
     view.insertBefore(el, view.lastElementChild);
+    grafiek();
     status();
     el.querySelectorAll('[data-dag]').forEach(li => li.onclick = () => bewerk(li.dataset.dag));
     const klik = (id, fn) => { const b = $('#' + id); if (b) b.onclick = fn; };

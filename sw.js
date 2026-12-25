@@ -1,7 +1,7 @@
 // Service worker: maakt de app offline bruikbaar.
 // App-bestanden: eerst netwerk (altijd nieuwste versie), offline uit de cache.
 // Productdatabase (data/…?v=N): één keer downloaden en daarna altijd uit de cache; nieuwe ?v= = nieuwe download.
-const CACHE = 'nutrilog-1.0.4';
+const CACHE = 'nutrilog-1.0.5';
 const DATA_CACHE = 'nldata';
 const ASSETS = ['./', './index.html', './app.js', './persoonlijk.js', './style.css', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
