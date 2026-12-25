@@ -278,11 +278,3 @@ table.week td:first-child, table.week th:first-child { text-align: left; }
 table.week th { font-size: 12px; color: var(--muted); font-weight: 500; }
 .ok { color: var(--accent); font-weight: 700; }
 code { font-size: 13px; }
-
-/* gewichtslogboek */
-.wseg { display: flex; background: var(--bg); border-radius: 12px; padding: 3px; margin: 14px 0 6px; }
-.wseg button { flex: 1; border: 0; background: none; padding: 8px 0; border-radius: 10px; color: var(--muted); font-weight: 600; cursor: pointer; }
-.wseg button.on { background: var(--accent); color: #fff; }
-.wnav { flex: 0 0 auto !important; width: 36px; height: 36px; background: var(--accent-soft); color: var(--accent); font-size: 22px; line-height: 1; }
-.wnav:disabled { opacity: .3; cursor: default; }
-.wlist li { cursor: pointer; }

@@ -2,7 +2,7 @@
 /* NutriLog – calorie- & eiwittracker voor je telefoon.
    Alles wordt lokaal op het toestel bewaard (localStorage). Onbekende barcodes worden opgezocht in Open Food Facts. */
 
-const VERSION = '1.7.0';
+const VERSION = '1.6.2';
 const NEVO_SRC = 'NEVO-online versie 2025/9.0, RIVM, Bilthoven';
 
 // ---------- helpers ----------
@@ -34,7 +34,7 @@ const OFF_FIELDS = 'code,product_name,product_name_nl,brands,nutriments,serving_
 // ---------- opslag ----------
 const KEY = 'nutrilog.v1';
 const DEFAULTS = { settings: { kcal: 2600, p: 150, c: 300, f: 80, weight: 75, waterGoal: 2500, glass: 250, sound: true },
-  diary: {}, water: {}, foods: {}, meals: {}, weightLog: [] };
+  diary: {}, water: {}, foods: {}, meals: {} };
 // oude instellingen (eiwit per kg / vet-%) omzetten naar vaste grammen
 function migrateSettings(s = {}) {
   if (s.p == null && s.protPerKg != null) {
@@ -1094,7 +1094,6 @@ function renderSettings() {
       <button class="link" id="testCel">🎉 Test een feestje</button></section>
     <section class="card"><h3 style="margin-bottom:6px">Productdatabase</h3>
       <p class="muted" style="margin:0" id="dbInfo"></p></section>
-    <section class="card" id="wBox"></section>
     <section class="card"><h3 style="margin-bottom:6px">Back-up</h3>
       <p class="muted" style="margin:0 0 10px">Je gegevens staan alleen op deze telefoon (${days} dag(en), ${Object.keys(S.foods).length} producten). Maak af en toe een back-up.</p>
       <div class="row"><button class="ghost" id="exp">⬇ Back-up maken</button>
@@ -1113,7 +1112,6 @@ function renderSettings() {
     S.profile = { sex, birthYear: y }; save(); toast('Milieugegevens opgeslagen');
   };
   $('#sSex').onchange = saveProfile; $('#sYear').onchange = saveProfile;
-  drawWeight();
   $('#sSound').onchange = e => { S.settings.sound = e.target.checked; save(); toast(e.target.checked ? 'Geluid aan' : 'Geluid uit'); };
   $('#testCel').onclick = () => celebrate('🎉', 'Zo ziet een feestje eruit!', 'Haal je doel voor het echte werk');
   loadDb().then(() => {
@@ -1154,75 +1152,6 @@ function renderSettings() {
     } catch { toast('Ongeldig back-upbestand'); }
     e.target.value = '';
   };
-}
-
-// ---------- gewichtslogboek ----------
-// S.weightLog: [{ id, ts (ms), kg }] – los van het gewicht in de doelen (dat blijft handmatig).
-const WRANGE = { '1d': 1, '7d': 7, '4w': 28, '1j': 365 };
-const wUI = { range: '4w', offset: 0 };
-const wFmt = n => n.toLocaleString('nl-NL', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-function weightWindow() {
-  const len = WRANGE[wUI.range], end = addDays(today(), wUI.offset * len), start = addDays(end, -(len - 1));
-  return { len, start, end, t0: parseYmd(start).getTime(), t1: parseYmd(addDays(end, 1)).getTime() };
-}
-function weightChart(pts, w) {
-  const W = 340, H = 190, L = 30, R = 10, T = 12, B = 34;
-  if (!pts.length) return `<p class="muted" style="text-align:center;margin:28px 0">Geen metingen in deze periode</p>`;
-  let lo = Math.min(...pts.map(p => p.kg)), hi = Math.max(...pts.map(p => p.kg));
-  const step = [0.5, 1, 2, 5, 10, 20].find(x => (hi - lo + 1) / x <= 4) || 20;
-  lo = Math.floor((lo - 0.3) / step) * step; hi = Math.ceil((hi + 0.3) / step) * step;
-  const x = t => L + (t - w.t0) / (w.t1 - w.t0) * (W - L - R), y = v => T + (hi - v) / (hi - lo) * (H - T - B);
-  const ticks = []; for (let v = lo; v <= hi + 1e-9; v += step) ticks.push(v);
-  const fd = d => parseYmd(d).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' }).replace('.', '');
-  const lbl = wUI.range === '1d' ? [fd(w.start), ''] : [fd(w.start), fd(w.end)];
-  const line = pts.map(p => `${x(p.ts).toFixed(1)},${y(p.kg).toFixed(1)}`).join(' ');
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}">
-    ${ticks.map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 3}" text-anchor="end">${r1(v)}</text>`).join('')}
-    ${pts.length > 1 ? `<polyline points="${line}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>` : ''}
-    ${pts.map(p => `<circle cx="${x(p.ts).toFixed(1)}" cy="${y(p.kg).toFixed(1)}" r="4" fill="var(--accent)"><title>${wFmt(p.kg)} kg</title></circle>`).join('')}
-    <text x="${L}" y="${H - 10}">${lbl[0]}</text><text x="${W - R}" y="${H - 10}" text-anchor="end">${lbl[1]}</text></svg>`;
-}
-function drawWeight() {
-  const box = $('#wBox'); if (!box) return;
-  const log = [...(S.weightLog || [])].sort((a, b) => a.ts - b.ts);
-  const w = weightWindow(), pts = log.filter(m => m.ts >= w.t0 && m.ts < w.t1);
-  const title = wUI.range === '1d' ? parseYmd(w.start).toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short' })
-    : `${parseYmd(w.start).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' })} – ${parseYmd(w.end).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' })}`;
-  const prev = new Map(); log.forEach((m, i) => prev.set(m.id, i ? log[i - 1].kg : null));
-  const rows = [...pts].reverse().map(m => {
-    const d = new Date(m.ts), pk = prev.get(m.id), diff = pk == null ? null : r1(m.kg - pk);
-    return `<li data-wid="${m.id}"><div style="flex:1"><b style="text-transform:capitalize">${d.toLocaleDateString('nl-NL', { weekday: 'long' })}</b>
-      <small style="display:block">${d.toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' })} · ${d.toTimeString().slice(0, 5)}</small></div>
-      <div style="text-align:right"><b>${wFmt(m.kg)} kg</b>${diff == null ? '' : `<small style="display:block">${diff === 0 ? 'gelijk' : wFmt(Math.abs(diff)) + ' kg ' + (diff > 0 ? '↑' : '↓')}</small>`}</div></li>`;
-  }).join('');
-  const latest = log[log.length - 1];
-  box.innerHTML = `<h3 style="margin-bottom:10px">Gewicht</h3>
-    <div class="row"><label class="f" style="margin:0"><span>Gewicht (kg)</span><input id="wKg" inputmode="decimal" placeholder="${latest ? wFmt(latest.kg) : '75,0'}"></label>
-      <label class="f" style="margin:0"><span>Datum</span><input id="wDate" type="date" value="${today()}" max="${today()}"></label>
-      <button class="primary" id="wAdd" style="flex:0 0 auto;align-self:flex-end">Toevoegen</button></div>
-    <div class="wseg">${Object.keys(WRANGE).map(r => `<button data-wr="${r}" class="${r === wUI.range ? 'on' : ''}">${r}</button>`).join('')}</div>
-    <div class="row" style="justify-content:space-between;margin:6px 0">
-      <button class="round wnav" id="wPrev" aria-label="Vorige periode">‹</button><b style="flex:1;text-align:center">${title}</b>
-      <button class="round wnav" id="wNext" aria-label="Volgende periode" ${wUI.offset >= 0 ? 'disabled' : ''}>›</button></div>
-    ${weightChart(pts, w)}
-    ${rows ? `<ul class="list wlist">${rows}</ul><p class="muted" style="font-size:12px;margin:6px 0 0">Tik op een meting om hem te verwijderen.</p>` : ''}`;
-  box.querySelectorAll('[data-wr]').forEach(b => b.onclick = () => { wUI.range = b.dataset.wr; wUI.offset = 0; drawWeight(); });
-  $('#wPrev').onclick = () => { wUI.offset--; drawWeight(); };
-  $('#wNext').onclick = () => { if (wUI.offset < 0) { wUI.offset++; drawWeight(); } };
-  $('#wAdd').onclick = () => {
-    const kg = num($('#wKg').value), date = $('#wDate').value;
-    if (!kg || kg < 20 || kg > 400) return toast('Vul een geldig gewicht in (kg)');
-    if (!date || date > today()) return toast('Kies een datum t/m vandaag');
-    const now = new Date(), d = parseYmd(date);
-    d.setHours(now.getHours(), now.getMinutes(), 0, 0);
-    (S.weightLog ||= []).push({ id: uid(), ts: d.getTime(), kg: r1(kg) });
-    save(); wUI.offset = 0; drawWeight(); toast(`${wFmt(r1(kg))} kg opgeslagen`);
-  };
-  box.querySelectorAll('[data-wid]').forEach(li => li.onclick = () => {
-    const m = S.weightLog.find(x => x.id === li.dataset.wid); if (!m) return;
-    if (!confirm(`Meting van ${wFmt(m.kg)} kg verwijderen?`)) return;
-    S.weightLog = S.weightLog.filter(x => x.id !== m.id); save(); drawWeight();
-  });
 }
 
 // ---------- vaste maaltijden ----------
